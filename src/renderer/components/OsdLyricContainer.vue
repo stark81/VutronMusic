@@ -5,7 +5,8 @@
       lineMode,
       mini: type === 'small',
       'one-line': type === 'small' && mode === 'oneLine',
-      'two-line': type === 'small' && mode === 'twoLines'
+      'two-line': type === 'small' && mode === 'twoLines',
+      'word-mode': wordMode
     }"
     :style="containerStyle"
   >
@@ -30,6 +31,7 @@
         :is-word-by-word="!lineMode"
         :playback-rate="playbackRate"
         :is-mini="isMini"
+        :per-word="!isMini"
         :lyric-font="font || 'system-ui'"
         :lyric-font-size="fontSize"
       />
@@ -163,6 +165,9 @@ const lineMode = computed(() => {
   return !isWordByWord.value || lyrics.value.every((line) => !line.lyric?.info)
 })
 
+/** 非 mini 且逐字模式：只有这种组合走「当前行拆片 + background-size」的新实现 */
+const wordMode = computed(() => !isMini.value && !lineMode.value)
+
 const highlight = computed(() => Math.min(currentIndex.value, lyrics.value.length - 1))
 
 // 由于两个窗口数据传输略微有延迟，所以这里加了 50ms 的缓冲，避免歌词高亮有问题
@@ -180,30 +185,36 @@ const clearAnimations = (clearAll = true) => {
   })
 }
 
+/**
+ * 非 mini 的逐字模式下只有当前行会拆片，其余行没有动画可建；
+ * mini 窗口最多两行可见，保留逐行创建（滚动 / 整行动画仍走旧实现）。
+ */
 const scheduleAnimation = async (type: 'all' | 'translation' = 'all') => {
   if (!lyricRefs.value?.length) return
 
-  const BATCH_SIZE = 3
-  const BATCH_DELAY_MS = 50
+  if (!isMini.value) {
+    const instance = lyricRefs.value[highlightIdx.value]
+    if (!instance) return
+
+    await instance.createAnimations(type)
+
+    const currentTime = (seek.value + lyricOffset.value) * 1000
+    instance.updateCurrentTime(currentTime)
+    let op: 'play' | 'pause' | 'finish' | 'reset' = playing.value ? 'play' : 'pause'
+
+    const lrc = lyricToShow.value[highlightIdx.value]
+    const end = lrc.lyric.info ? lrc.lyric.info.at(-1)!.end : lrc.end * 1000
+
+    if (currentTime >= end) op = 'finish'
+    instance.updatePlayStatus(op)
+    return
+  }
 
   for (let index = 0; index < lyricToShow.value.length; index++) {
     const instance = lyricRefs.value[index]
     if (!instance) continue
-    const idx =
-      index +
-      (index < Math.min(highlightIdx.value, lyricToShow.value.length - 1)
-        ? lyricToShow.value.length
-        : 0)
-    const diff = idx - highlightIdx.value
-    const delayMs = isMini.value ? 0 : Math.floor(diff / BATCH_SIZE) * BATCH_DELAY_MS
 
-    if (delayMs > 0) {
-      setTimeout(() => {
-        instance?.createAnimations(type)
-      }, delayMs)
-    } else {
-      await instance?.createAnimations(type)
-    }
+    await instance.createAnimations(type)
 
     if (index === highlightIdx.value) {
       const currentTime = (seek.value + lyricOffset.value) * 1000
@@ -526,34 +537,33 @@ onBeforeUnmount(() => {
   }
 }
 
-.word-mode {
-  .lyric-line span {
-    background-size: 0% 100%;
-    background-image: -webkit-linear-gradient(
-      top,
-      v-bind('`${playedLrcColor}`'),
-      v-bind('`${playedLrcColor}`')
-    );
-  }
-  .translation span {
-    background-size: 0% 100%;
-    background-image: -webkit-linear-gradient(
-      top,
-      v-bind('`${playedLrcColor}`'),
-      v-bind('`${playedLrcColor}`')
-    );
-  }
-}
+// 非 mini 的逐字模式：当前行拆成逐片 span，由 WAAPI 改 background-size 完成扫光。
+// 这条必须比上面的基础 span 规则更具体，否则会被 background-size: 200% 压住。
+.container.word-mode {
+  :deep(.lyric) {
+    .lyric-line span,
+    .translation span {
+      background-color: v-bind('`${unplayLrcColor}`');
+      background-image: linear-gradient(
+        to right,
+        v-bind('`${playedLrcColor}`') 0%,
+        v-bind('`${playedLrcColor}`') 100%
+      );
+      background-repeat: no-repeat;
+      background-position: 0 0;
+      background-size: 0% 100%;
+      background-clip: text;
+      -webkit-background-clip: text;
+      color: transparent;
+    }
 
-.played,
-.active {
-  .lyric-line span {
-    background-size: 100% 100%;
-    will-change: background-size;
-  }
-  .translation span {
-    background-size: 100% 100%;
-    will-change: background-size;
+    // 桌面歌词的既有语义：已经唱过的行保持整行已唱色
+    &.played {
+      .lyric-line span,
+      .translation span {
+        background-size: 100% 100% !important;
+      }
+    }
   }
 }
 </style>

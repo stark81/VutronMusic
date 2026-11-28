@@ -592,10 +592,17 @@ static const CGFloat kDefaultFontSize = 14;
   }
   NSArray<NSNumber*>* spanWidths = MeasureWords(wordStrings, _font);
   CGFloat totalTextWidth = TotalWidth(spanWidths);
-  // 无逐字数据时直接测量整段文字宽度
+  // 逐字宽度之和偶尔会小于整段文字的实测宽度：逐字标签没覆盖全部字符，
+  // 或者个别字用到了字体回落（例如「歌手：周杰伦」这类带全角冒号的行）。
+  // 此时 CATextLayer 的 frame 不够宽，最后一个字会被裁掉，所以取两者较大值。
+  CGFloat measuredTextWidth =
+      text.length > 0 ? [text sizeWithAttributes:@{NSFontAttributeName: _font}].width : 0;
+  if (measuredTextWidth > totalTextWidth) {
+    totalTextWidth = measuredTextWidth;
+  }
+  // 无逐字数据时补齐 spanWidths 用于后续滚动计算（用一个"整段文字"的宽度填充）
   if (totalTextWidth <= 0 && text.length > 0) {
-    totalTextWidth = [text sizeWithAttributes:@{NSFontAttributeName: _font}].width;
-    // 补齐 spanWidths 用于后续滚动计算（用一个"整段文字"的宽度填充）
+    totalTextWidth = measuredTextWidth;
     if (spanWidths.count == 0) {
       spanWidths = @[@(totalTextWidth)];
     }

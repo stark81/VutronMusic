@@ -153,36 +153,83 @@ const downloadToBuffer = (
     req.setTimeout(DOWNLOAD_TIMEOUT, () => req.destroy(new Error('音频下载超时')))
   })
 
+/**
+ * taglib 实例只初始化一次：wasm 加载本身不便宜，而 worker 是常驻的。
+ *
+ * 注意不要用 Simple API 的 readTags / applyTags / replacePictureByType 组合：
+ * 它们每次调用都会重新 `taglib.open()` 整个音频，一次缓存会触发 4 次全量解析
+ * 和 2 次全量重写，耗时随文件体积线性增长（见 issue #437）。
+ * 这里统一成「一次 open → 读标签 → 改封面 → 一次 save」。
+ */
+let taglibPromise: Promise<any> | null = null
+
+const getTagLib = (): Promise<any> => {
+  if (!taglibPromise) {
+    taglibPromise = import('taglib-wasm')
+      .then(({ TagLib }) => TagLib.initialize())
+      .catch((error) => {
+        taglibPromise = null
+        throw error
+      })
+  }
+  return taglibPromise
+}
+
+/** 拉取并缩放封面；失败返回 null（封面属于增强能力，不该影响标签写入） */
+const fetchCoverPicture = async (track: Record<string, any>, headers?: Record<string, string>) => {
+  // 没有可用的 http(s) 封面（空 picUrl / vutron:// 地址）时只写标签
+  const picUrl = track.al?.picUrl || track.album?.picUrl
+  if (!isHttpUrl(picUrl)) return null
+
+  try {
+    const image = await getPic(picUrl, headers)
+    const resized = await _sharp(image.pic).resize(512, 512, { fit: 'cover' }).toBuffer()
+    return { mimeType: image.format, data: new Uint8Array(resized), type: 3 }
+  } catch (error) {
+    console.warn('[Worker cacheTrack] 封面下载/缩放失败，仅写入标签:', error)
+    return null
+  }
+}
+
 const updateMetadata = async (
   audioBuffer: Buffer<ArrayBuffer>,
   track: Record<string, any>,
   headers?: Record<string, string>
 ) => {
-  const { readTags, applyTags, replacePictureByType } = await import('taglib-wasm')
-  const tags = await readTags(audioBuffer)
+  const picture = await fetchCoverPicture(track, headers)
+  const taglib = await getTagLib()
+  const file = await taglib.open(audioBuffer)
 
-  const newTags = {
-    ...tags,
-    title: tags.title || track.name,
-    album: tags.album || track.al?.name || track.album?.name || track.album,
-    artist: tags.artist || ((track.ar || track.artists)?.[0]?.name ?? 'Unknown Artist')
+  try {
+    if (!file.isValid()) throw new Error('无法识别的音频格式')
+
+    const tag = file.tag()
+    const title = tag.title || track.name
+    const album = tag.album || track.al?.name || track.album?.name || track.album
+    const artist = tag.artist || ((track.ar || track.artists)?.[0]?.name ?? 'Unknown Artist')
+    if (title) tag.setTitle(String(title))
+    if (album) tag.setAlbum(String(album))
+    if (artist) tag.setArtist(String(artist))
+
+    if (picture) {
+      try {
+        // 等价于 replacePictureByType：先去掉同类型（front cover）的旧图，再插入新图
+        const pictures = file.getPictures().filter((item) => item.type !== picture.type)
+        pictures.push(picture)
+        file.setPictures(pictures)
+      } catch (error) {
+        // 个别容器不支持封面，标签仍然值得写
+        console.warn('[Worker cacheTrack] 嵌入封面失败，仅写入标签:', error)
+      }
+    }
+
+    if (!file.save()) throw new Error('写入音频标签失败')
+
+    // getFileBuffer 指向 wasm 内存，dispose 后失效，这里拷贝出来
+    return Buffer.from(file.getFileBuffer())
+  } finally {
+    file.dispose()
   }
-
-  const modifiedTagBuffer = await applyTags(audioBuffer, newTags)
-
-  // 没有可用的 http(s) 封面（空 picUrl / vutron:// 地址）时就只写标签，
-  // 不能让封面这一步把整首歌的缓存拖垮
-  const picUrl = track.al?.picUrl || track.album?.picUrl
-  if (!isHttpUrl(picUrl)) return modifiedTagBuffer
-
-  const image = await getPic(picUrl, headers)
-  image.pic = await _sharp(image.pic).resize(512, 512, { fit: 'cover' }).toBuffer()
-
-  return replacePictureByType(modifiedTagBuffer, {
-    mimeType: image.format,
-    data: image.pic,
-    type: 3
-  })
 }
 
 const runCacheTask = async (
@@ -197,7 +244,8 @@ const runCacheTask = async (
 
   let modifiedBuffer: Buffer = audioBuffer
   try {
-    modifiedBuffer = Buffer.from(await updateMetadata(audioBuffer, track, headers))
+    // updateMetadata 已经返回脱离 wasm 内存的 Buffer，这里不要再拷贝一次
+    modifiedBuffer = await updateMetadata(audioBuffer, track, headers)
   } catch (error) {
     // 写标签 / 嵌封面属于增强能力：失败也要把音频落盘，否则用户只会看到
     // 「能播放但缓存目录里没有文件」

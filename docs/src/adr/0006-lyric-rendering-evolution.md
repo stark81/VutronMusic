@@ -142,6 +142,8 @@ Phase 3 胜出不是因为性能碾压，而是因为：
 
 但 Phase 2 方案并未完全被否定——如果后续需要更精细的逐字控制（如逐字歌词搜索高亮、逐字点击调整偏移），每字独立 DOM 的方案反而更灵活，**不排除未来因功能需求回退到 Phase 2 方案**。
 
+> **2026-11 修订（Phase 3.5）**：Phase 3 的「整行一条 `background-position` 动画」在播放期间会持续重绘整行文字——`background-position` 不是可合成属性，配合 `background-clip: text` 每帧都要重新裁剪字形，是歌词页发热的主要来源。现在改成 **merge/separate**：非当前行仍是一个 `<span>`（保持 Phase 3 的 DOM 规模），只有当前行在成为高亮时才拆成逐时间片 `<span>`，并且任意时刻只让「正在唱的那一片」跑 `background-size` 动画，片与片之间完全静止。字索引不再回到 `player.ts` 全局计算，而是由组件用 `lyric.info` + 当前进度自行推导（`LyricLine.vue` 的 `chunkAnimations`）。翻译没有逐字时间戳时按字符均匀切片，观感仍是连续扫光。代价：每次切行会重建当前行的 span 与 Animation（约 10~40 个对象），属于毫秒级开销，换来播放期间每帧只重绘一小段文字。
+
 ### lineMode 自动检测
 
 ```typescript

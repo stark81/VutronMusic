@@ -36,6 +36,7 @@
             :playback-rate="playbackRate"
             :lyric-font="fontFamily || 'system-ui'"
             :lyric-font-size="nFontSize"
+            :per-word="true"
           />
         </div>
       </div>
@@ -53,7 +54,6 @@ import { usePlayerThemeStore } from '../store/playerTheme'
 import ButtonIcon from './ButtonIcon.vue'
 import SvgIcon from './SvgIcon.vue'
 import LyricLine from './LyricLine.vue'
-import { collectUniqueWords, prewarmMeasureCache } from '../utils/lyricMeasure'
 
 const props = defineProps({
   hover: { type: Boolean, default: false },
@@ -119,38 +119,28 @@ const setOffset = (offset: number) => {
   showToast(`歌词偏移: ${offset > 0 ? '延后' : '提前'}${Math.abs(offset)}s`)
 }
 
+/**
+ * 初始化当前行的动画。
+ *
+ * perWord 模式下只有当前行会拆成逐片 span，其余行没有动画可建。旧实现按
+ * 「每行都建动画」设计，会遍历所有行并用 50ms 分批错峰，当前行要等 O(行数) 帧
+ * 才能轮到；这里只处理当前行。
+ *
+ * 注意：歌词页固定以 perWord 渲染（见模板）。如果以后要支持整行模式，需要让
+ * LyricLine 在成为当前行时自行 createAnimations，或恢复这里的按行遍历。
+ */
 const scheduleAnimation = async (type: 'all' | 'translation' = 'all') => {
-  if (!lyricRefs.value?.length) return
+  const instance = lyricRefs.value?.[highlight.value]
+  if (!instance) return
 
-  const BATCH_SIZE = 3
-  const BATCH_DELAY_MS = 50
+  await instance.createAnimations(type)
 
-  for (let index = 0; index < lyrics.value.length; index++) {
-    const instance = lyricRefs.value[index]
-    if (!instance) continue
-    const idx =
-      index +
-      (index < Math.min(currentIndex.value, lyrics.value.length - 1) ? lyrics.value.length : 0)
-    const diff = idx - currentIndex.value
-    const delayMs = Math.floor(diff / BATCH_SIZE) * BATCH_DELAY_MS
+  const currentTime = (seek.value + lyricOffset.value) * 1000
+  instance.updateCurrentTime(currentTime)
 
-    if (delayMs > 0) {
-      setTimeout(() => {
-        instance?.createAnimations(type)
-      }, delayMs)
-    } else {
-      await instance.createAnimations(type)
-    }
-
-    if (index === highlight.value) {
-      await nextTick()
-      const currentTime = (seek.value + lyricOffset.value) * 1000
-      instance.updateCurrentTime(currentTime)
-      let op: 'play' | 'pause' | 'finish' | 'reset' = playing.value ? 'play' : 'pause'
-      if (currentTime >= lyrics.value[index].end * 1000) op = 'finish'
-      instance.updatePlayStatus(op)
-    }
-  }
+  let op: 'play' | 'pause' | 'finish' | 'reset' = playing.value ? 'play' : 'pause'
+  if (currentTime >= (lyrics.value[highlight.value]?.end || 0) * 1000) op = 'finish'
+  instance.updatePlayStatus(op)
 }
 
 const clearAnimations = (clearAll = true) => {
@@ -208,26 +198,25 @@ watch(playbackRate, (value) => {
 })
 
 watch(lyrics, async () => {
-  const allWords = collectUniqueWords(lyrics.value, nTranslationMode.value)
-  if (allWords.length > 0 && nFontSize.value) {
-    prewarmMeasureCache(allWords, fontFamily.value || 'system-ui', nFontSize.value)
-  }
   clearAnimations()
   await nextTick()
   scheduleAnimation()
 })
 
 watch(nTranslationMode, async () => {
-  const allWords = collectUniqueWords(lyrics.value, nTranslationMode.value)
-  if (allWords.length > 0 && nFontSize.value) {
-    prewarmMeasureCache(allWords, fontFamily.value || 'system-ui', nFontSize.value)
-  }
   clearAnimations(false)
   await nextTick()
   scheduleAnimation('translation')
   const idx = Math.max(0, highlight.value)
   const el = document.getElementById(`lyric${idx}`)
   el?.scrollIntoView({ behavior: 'instant', block: 'center' })
+})
+
+// 用户切换「逐字高亮」后重建（歌词本身变化由 watch(lyrics) 负责）
+watch(isNWordByWord, async () => {
+  clearAnimations()
+  await nextTick()
+  scheduleAnimation()
 })
 
 watch(
@@ -287,11 +276,6 @@ watch(
 )
 
 onMounted(async () => {
-  const allWords = collectUniqueWords(lyrics.value, nTranslationMode.value)
-  if (allWords.length > 0 && nFontSize.value) {
-    prewarmMeasureCache(allWords, fontFamily.value || 'system-ui', nFontSize.value)
-  }
-
   const idx = Math.max(0, highlight.value)
   const el = document.getElementById(`lyric${idx}`)
   el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -365,17 +349,12 @@ onBeforeUnmount(() => {
       background: var(--color-secondary-bg-for-transparent);
     }
 
-    &.active {
-      .lyric-line span,
-      .translation span {
-        will-change: background-position;
-      }
-    }
-
+    // 逐片填充由 WAAPI 改 background-size 完成：当前行拆成逐片 span，
+    // 只有「正在唱的那一片」在动。非当前行强制归零。
     &:not(.active) {
       .lyric-line span,
       .translation span {
-        background-position: 100% 0% !important;
+        background-size: 0% 100% !important;
       }
     }
 
@@ -387,15 +366,19 @@ onBeforeUnmount(() => {
       transition: transform 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
       span {
         font-size: v-bind('`${nFontSize}px`');
-        background: linear-gradient(
+        // 底色 = 未唱色；上层 = 已唱色，宽度由动画从 0% 推到 100%
+        background-color: v-bind('`${unplayColor}`');
+        background-image: linear-gradient(
           to right,
-          var(--color-wbw-text-played) 50%,
-          v-bind('`${unplayColor}`') 50%
+          var(--color-wbw-text-played) 0%,
+          var(--color-wbw-text-played) 100%
         );
+        background-repeat: no-repeat;
+        background-position: 0 0;
+        background-size: 0% 100%;
         background-clip: text;
+        -webkit-background-clip: text;
         color: transparent;
-        background-size: 200% 100%;
-        background-position: 100% 0%;
         overflow-wrap: break-word;
         transition: font-size 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
       }
@@ -408,15 +391,18 @@ onBeforeUnmount(() => {
       transform: scale(0.95);
       span {
         font-size: v-bind('`${nFontSize - 2}px`');
-        background: linear-gradient(
+        background-color: v-bind('`${unplayColor}`');
+        background-image: linear-gradient(
           to right,
-          var(--color-wbw-text) 50%,
-          v-bind('`${unplayColor}`') 50%
+          var(--color-wbw-text) 0%,
+          var(--color-wbw-text) 100%
         );
+        background-repeat: no-repeat;
+        background-position: 0 0;
+        background-size: 0% 100%;
         background-clip: text;
+        -webkit-background-clip: text;
         color: transparent;
-        background-size: 200% 100%;
-        background-position: 100% 0%;
         overflow-wrap: break-word;
         transition: font-size 0.3s cubic-bezier(0.25, 0.46, 0.45, 0.94);
       }

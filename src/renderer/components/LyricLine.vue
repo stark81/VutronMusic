@@ -1,19 +1,42 @@
 <template>
   <div ref="lineRef" class="lyric-line">
-    <span>{{ item.lyric.text }}</span>
+    <template v-if="splitMode">
+      <span v-for="(chunk, i) in lyricChunks" :key="`l${i}`">{{ chunk.text }}</span>
+    </template>
+    <span v-else>{{ item.lyric.text }}</span>
   </div>
   <div v-if="translation" ref="translationRef" class="translation">
-    <span>{{ translation.text }}</span>
+    <template v-if="splitMode">
+      <span v-for="(chunk, i) in translationChunks" :key="`t${i}`">{{ chunk.text }}</span>
+    </template>
+    <span v-else>{{ translation.text }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
 import { lyricLine, TranslationMode, word } from '@/types/music.d'
-import { computed, toRefs, onBeforeUnmount, ref } from 'vue'
+import { computed, toRefs, onBeforeUnmount, ref, watch } from 'vue'
 import { measureWords } from '../utils/lyricMeasure'
+import { tokenizeLyricText } from '../utils/lyricText'
 
 type lyricType = 'lyric' | 'translation'
 type AnimationStatus = 'play' | 'pause' | 'finish' | 'reset'
+
+/** 时间片：text 为渲染内容，start/end 为歌曲绝对毫秒时间 */
+interface Chunk {
+  text: string
+  start: number
+  end: number
+}
+
+interface ChunkAnimation {
+  animation: Animation
+  /** 相对行首的毫秒数 */
+  start: number
+  duration: number
+  /** 所属轨道：0 歌词、1 翻译。两条轨道可以同时有片在唱 */
+  track: number
+}
 
 const props = withDefaults(
   defineProps<{
@@ -25,12 +48,18 @@ const props = withDefaults(
     playbackRate?: number
     isWordByWord: boolean
     isMini?: boolean
+    /**
+     * 拆分模式：非当前行保持「一行一个 span」，当前行才拆成逐时间片 span，
+     * 并且任意时刻只让「正在唱的那一片」跑动画。桌面歌词窗口不传，保持旧实现。
+     */
+    perWord?: boolean
     lyricFont?: string
     lyricFontSize?: number
   }>(),
   {
     playbackRate: 1.0,
     isMini: false,
+    perWord: false,
     lyricFont: 'system-ui',
     lyricFontSize: 28
   }
@@ -72,6 +101,240 @@ const translation = computed(() => {
   return props.item[modeKey] as { text: string; info?: word[] } | null
 })
 
+const lineStartMs = computed(() => props.item.start * 1000)
+const lineEndMs = computed(() => Math.max(props.item.end * 1000, lineStartMs.value + 1))
+
+/**
+ * 人声实际覆盖的区间：有逐字时间时取首字 start → 末字 end，并夹在行区间内。
+ * 翻译没有逐字时间时按这段区间均分，避免把扫光拖到末字之后的间奏里
+ * （既和演唱不同步，也会让本该静止的尾巴继续跑动画）。
+ */
+const vocalRange = computed(() => {
+  const info = props.item.lyric.info
+  const first = info?.[0]?.start
+  const last = info?.at(-1)?.end
+  const from =
+    typeof first === 'number' && Number.isFinite(first)
+      ? Math.max(lineStartMs.value, first)
+      : lineStartMs.value
+  const to =
+    typeof last === 'number' && Number.isFinite(last)
+      ? Math.min(last, lineEndMs.value)
+      : lineEndMs.value
+  return { from, to: Math.max(to, from + 1) }
+})
+
+const isActive = computed(() => props.idx === props.currentIndex)
+const wordMode = computed(() => props.perWord && props.isWordByWord && !props.isMini)
+/** 只有当前行才拆成逐片 span；其余行保持单 span（ADR-0006 Phase 2 的 merge/separate） */
+const splitMode = computed(() => wordMode.value && isActive.value)
+
+const splitByInfo = (info: word[], text: string): Chunk[] | null => {
+  const joined = info.map((w) => w.word).join('')
+  if (joined !== text && joined.trim() !== text.trim()) return null
+  return info.map((w) => ({ text: w.word, start: w.start, end: w.end }))
+}
+
+const normalizeChunks = (list: Chunk[]): Chunk[] =>
+  list.map((c) => ({
+    text: c.text,
+    start: Math.max(0, c.start),
+    end: Math.max(c.end, c.start + 1)
+  }))
+
+/**
+ * 翻译没有逐字时间戳时，按字符均匀切片：
+ * 每片都从自己的左边缘长出来、时间上首尾相接，观感仍是一条连续的扫光，
+ * 但任意一帧只会重绘其中一小段。
+ */
+const splitTextEvenly = (text: string, start: number, end: number): Chunk[] => {
+  if (!text) return []
+  // 以「中日韩单字 / 拉丁单词 / 空白 / 其它」为最小单位切分，避免把英文单词劈开；
+  // 最小单位是字素，emoji 的 ZWJ 序列、组合附加符号都不会被劈成两半
+  const tokens = tokenizeLyricText(text)
+  if (!tokens.length) return []
+  const total = tokens.reduce((acc, t) => acc + t.length, 0)
+  const duration = Math.max(end - start, 1)
+  const target = Math.max(3, Math.ceil(total / 16))
+
+  const chunks: Chunk[] = []
+  let buffer = ''
+  let from = 0
+  let pos = 0
+  const flush = () => {
+    if (!buffer) return
+    chunks.push({
+      text: buffer,
+      start: start + (duration * from) / total,
+      end: start + (duration * pos) / total
+    })
+    buffer = ''
+    from = pos
+  }
+  for (const token of tokens) {
+    buffer += token
+    pos += token.length
+    if (pos - from >= target) flush()
+  }
+  flush()
+  return chunks
+}
+
+const lyricChunks = computed<Chunk[]>(() => {
+  if (!splitMode.value) return []
+  const info = props.item.lyric.info
+  if (info?.length) {
+    const split = splitByInfo(info, props.item.lyric.text)
+    if (split) return normalizeChunks(split)
+  }
+  // 没有逐字时间：整行一片，退回「整行扫光」
+  return [{ text: props.item.lyric.text, start: lineStartMs.value, end: lineEndMs.value }]
+})
+
+const translationChunks = computed<Chunk[]>(() => {
+  if (!splitMode.value) return []
+  const trans = translation.value
+  if (!trans?.text) return []
+  const info = trans.info
+  if (info && info.length > 1) {
+    const split = splitByInfo(info, trans.text)
+    if (split) return normalizeChunks(split)
+  }
+  return splitTextEvenly(trans.text, vocalRange.value.from, vocalRange.value.to)
+})
+
+// ── 逐片动画状态 ─────────────────────────────────────────────
+const chunkAnimations: ChunkAnimation[] = []
+let wordState: AnimationStatus = 'reset'
+let wordRate = props.playbackRate || 1
+let anchorElapsed = 0
+let anchorPerf = 0
+let syncTimer: ReturnType<typeof setTimeout> | null = null
+
+const clearSyncTimer = () => {
+  if (syncTimer !== null) {
+    clearTimeout(syncTimer)
+    syncTimer = null
+  }
+}
+
+const cancelChunkAnimations = () => {
+  clearSyncTimer()
+  for (const entry of chunkAnimations) entry.animation.cancel()
+  chunkAnimations.length = 0
+}
+
+const elapsedNow = () =>
+  wordState === 'play' ? anchorElapsed + (performance.now() - anchorPerf) * wordRate : anchorElapsed
+
+const addChunkAnimations = (els: Element[], chunks: Chunk[], track: number) => {
+  const base = lineStartMs.value
+  const count = Math.min(els.length, chunks.length)
+  for (let i = 0; i < count; i++) {
+    const el = els[i] as HTMLElement
+    const chunk = chunks[i]
+    const duration = Math.max(1, chunk.end - chunk.start)
+    const effect = new KeyframeEffect(
+      el,
+      [{ backgroundSize: '0% 100%' }, { backgroundSize: '100% 100%' }],
+      { duration, easing: 'linear', fill: 'both' }
+    )
+    const animation = new Animation(effect, document.timeline)
+    animation.playbackRate = wordRate
+    animation.pause()
+    animation.currentTime = 0
+    // 统一换算成行内时间：currentTime 的 0 点是片自己的 start
+    chunkAnimations.push({ animation, start: chunk.start - base, duration, track })
+  }
+}
+
+const buildChunkAnimations = () => {
+  cancelChunkAnimations()
+  if (!splitMode.value) return
+  const lyricEls = lineRef.value ? Array.from(lineRef.value.querySelectorAll('span')) : []
+  const transEls = translationRef.value
+    ? Array.from(translationRef.value.querySelectorAll('span'))
+    : []
+  addChunkAnimations(lyricEls, lyricChunks.value, 0)
+  addChunkAnimations(transEls, translationChunks.value, 1)
+}
+
+/**
+ * 把所有时间片对齐到 elapsed（相对行首的毫秒数）。
+ * 每条轨道（歌词 / 翻译）只有「正在唱」的那一片会 play()，其余要么停在 0%，
+ * 要么停在 100%；片与片之间的空档没有任何动画在跑。
+ *
+ * ChunkAnimation.start 已换算成行内时间，animation.currentTime 的 0 点则是
+ * 该片自己的 start，所以写 currentTime 时要用 elapsed - start 并夹到片长。
+ */
+const applyChunkState = (elapsed: number, playing: boolean) => {
+  // 数据理想情况下首尾相接；万一同一轨道内时间重叠，只让最后开始的那一片当「正在唱」
+  const active = new Map<number, number>()
+  for (let i = 0; i < chunkAnimations.length; i++) {
+    const { track, start, duration } = chunkAnimations[i]
+    if (elapsed >= start && elapsed < start + duration) active.set(track, i)
+  }
+
+  for (let i = 0; i < chunkAnimations.length; i++) {
+    const { animation, track, start, duration } = chunkAnimations[i]
+    const target = Math.min(Math.max(elapsed - start, 0), duration)
+
+    if (active.get(track) === i && playing) {
+      animation.currentTime = target
+      if (animation.playState !== 'running') animation.play()
+    } else {
+      if (animation.playState === 'running') animation.pause()
+      // 只在进度确实变化时写 currentTime，避免触碰静止的片
+      if (Math.abs(Number(animation.currentTime ?? 0) - target) > 0.5) {
+        animation.currentTime = target
+      }
+    }
+  }
+}
+
+const scheduleNextChunk = () => {
+  clearSyncTimer()
+  if (wordState !== 'play' || !chunkAnimations.length) return
+  const elapsed = elapsedNow()
+  // 取所有轨道里最早开始的下一片：数组里歌词片在前、翻译片在后，
+  // 只找第一个 future 会漏掉翻译轨道更早的起点
+  let next: ChunkAnimation | null = null
+  for (const entry of chunkAnimations) {
+    if (entry.start > elapsed && (!next || entry.start < next.start)) next = entry
+  }
+  if (!next) return
+  const delay = Math.max(0, (next.start - elapsed) / wordRate)
+  syncTimer = setTimeout(() => {
+    syncTimer = null
+    if (wordState !== 'play') return
+    applyChunkState(elapsedNow(), true)
+    scheduleNextChunk()
+  }, delay)
+}
+
+/** 重新按当前 DOM 构建动画，并立即对齐到最新进度 */
+const rebuildChunkAnimations = () => {
+  buildChunkAnimations()
+  if (!chunkAnimations.length) return
+  applyChunkState(elapsedNow(), wordState === 'play')
+  scheduleNextChunk()
+}
+
+// 当前行变化 / 歌词替换 / 翻译切换都会重建 span，动画要跟着重建
+watch(
+  [splitMode, () => props.item, translation],
+  () => {
+    if (!props.perWord) return
+    if (!splitMode.value) {
+      cancelChunkAnimations()
+      return
+    }
+    rebuildChunkAnimations()
+  },
+  { flush: 'post' }
+)
+
+// ── 旧版整行动画（桌面歌词窗口） ──────────────────────────────
 const buildWordKeyFrame = (info: word[], spanWidths: number[]) => {
   const start = info[0].start || props.item.start * 1000
   const end = Math.min(info.at(-1)?.end || 0, props.item.end * 1000) || props.item.end * 1000
@@ -97,13 +360,6 @@ const buildWordKeyFrame = (info: word[], spanWidths: number[]) => {
   return { duration, keyframes, start }
 }
 
-/**
- * 创建逐字歌词动画
- * @param dom 歌词 dom，即歌词 div 或者翻译 div 的元素
- * @param info 逐字歌词信息
- * @param offsetWidths 逐字歌词每个字的宽度信息
- * @returns 返回歌词动画
- */
 const buildWordAnimation = (dom: HTMLElement, info: word[], offsetWidths: number[]) => {
   const result = buildWordKeyFrame(info, offsetWidths)
   if (!result) return null
@@ -167,13 +423,6 @@ const buildScrollKeyFrame = (dom: HTMLElement, info: word[] | undefined, spanWid
   return { keyframes, duration }
 }
 
-/**
- * 创建桌面歌词 mini 模式下的歌词滚动动画
- * @param dom 歌词 dom，即歌词 div 或者翻译 div 的元素
- * @param info 逐字歌词信息，如果为undefined，则平滑滚动，反之则将当前进度对应的字置于中间
- * @param offsetWidths 逐字歌词每个字的宽度信息，与 info 的长度相同且一一对应
- * @returns 返回对应的滚动动画，若无需滚动则为 null
- */
 const buildScrollAnimation = (
   dom: HTMLElement,
   info: word[] | undefined,
@@ -192,10 +441,17 @@ const buildScrollAnimation = (
 }
 
 /**
- * 创建歌词动画，包括：逐字歌词动画、桌面歌词mini模式下的滚动动画
+ * 创建歌词动画，包括：逐片歌词动画、桌面歌词mini模式下的滚动动画
  * @param type all在全新创建时使用，translation在切换翻译模式时使用
  */
 const createAnimations = async (type: 'all' | 'translation' = 'all') => {
+  if (props.perWord) {
+    // 只有当前行会拆成逐片 span，其余行没有可创建的动画
+    if (splitMode.value) rebuildChunkAnimations()
+    await new Promise(requestAnimationFrame)
+    return
+  }
+
   const lst: lyricType[] = []
   if (type === 'all') {
     lst.push('lyric')
@@ -233,6 +489,14 @@ const createAnimations = async (type: 'all' | 'translation' = 'all') => {
 const updateCurrentTime = (timeMs: number) => {
   if (props.idx !== props.currentIndex) return
 
+  if (props.perWord) {
+    anchorElapsed = Math.max(0, timeMs - lineStartMs.value)
+    anchorPerf = performance.now()
+    applyChunkState(anchorElapsed, wordState === 'play')
+    scheduleNextChunk()
+    return
+  }
+
   const anList = [
     animations.lyric,
     animations.translation,
@@ -240,8 +504,8 @@ const updateCurrentTime = (timeMs: number) => {
     scrollAnimations.translation
   ]
 
-  const lineStartMs = props.item.start * 1000
-  const timeOffset = timeMs - lineStartMs
+  const lineStart = props.item.start * 1000
+  const timeOffset = timeMs - lineStart
 
   anList.forEach((an) => {
     if (an) an.currentTime = timeOffset
@@ -254,6 +518,14 @@ const updateCurrentTime = (timeMs: number) => {
  */
 const adjustCurrentTimeByDelta = (deltaMs: number) => {
   if (props.idx !== props.currentIndex) return
+
+  if (props.perWord) {
+    anchorElapsed = Math.max(0, elapsedNow() + deltaMs)
+    anchorPerf = performance.now()
+    applyChunkState(anchorElapsed, wordState === 'play')
+    scheduleNextChunk()
+    return
+  }
 
   const anList = [
     animations.lyric,
@@ -268,6 +540,11 @@ const adjustCurrentTimeByDelta = (deltaMs: number) => {
 }
 
 const clearAnimation = (clearAll = true) => {
+  if (props.perWord) {
+    if (clearAll) cancelChunkAnimations()
+    return
+  }
+
   animations.translation?.cancel()
   animations.translation = null
   scrollAnimations.translation?.cancel()
@@ -286,6 +563,32 @@ const clearAnimation = (clearAll = true) => {
  * @param state 待修改的动画状态
  */
 const updatePlayStatus = (state: AnimationStatus) => {
+  if (props.perWord) {
+    const elapsed = elapsedNow()
+    clearSyncTimer()
+    wordState = state
+
+    if (state === 'play') {
+      anchorElapsed = Math.max(0, elapsed)
+      anchorPerf = performance.now()
+      applyChunkState(anchorElapsed, true)
+      scheduleNextChunk()
+    } else if (state === 'pause') {
+      anchorElapsed = Math.max(0, elapsed)
+      anchorPerf = performance.now()
+      applyChunkState(anchorElapsed, false)
+    } else if (state === 'finish') {
+      anchorElapsed = Number.MAX_SAFE_INTEGER
+      anchorPerf = performance.now()
+      applyChunkState(anchorElapsed, false)
+    } else {
+      anchorElapsed = 0
+      anchorPerf = performance.now()
+      applyChunkState(0, false)
+    }
+    return
+  }
+
   const anList = [
     animations.lyric,
     animations.translation,
@@ -301,6 +604,17 @@ const updatePlayStatus = (state: AnimationStatus) => {
 }
 
 const updatePlaybackRate = (rate: number) => {
+  if (props.perWord) {
+    const elapsed = elapsedNow()
+    wordRate = rate
+    anchorElapsed = Math.max(0, elapsed)
+    anchorPerf = performance.now()
+    for (const entry of chunkAnimations) entry.animation.playbackRate = rate
+    applyChunkState(anchorElapsed, wordState === 'play')
+    scheduleNextChunk()
+    return
+  }
+
   const anList = [
     animations.lyric,
     animations.translation,
@@ -314,6 +628,7 @@ const updatePlaybackRate = (rate: number) => {
 }
 
 onBeforeUnmount(() => {
+  cancelChunkAnimations()
   clearAnimation()
 })
 
