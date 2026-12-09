@@ -86,17 +86,16 @@ Referenced from: .../python/bin/python3.14
 
 上游 [PR #10477](https://github.com/electron-userland/electron-builder/pull/10477) 已把 bundle 换成 `dmg-builder@1.2.7`（`cc96fa2`，两个 dylib 的 `minos` 为 `11.0`），但截至 2026-11 **尚无正式版包含它**。
 
-> ⚠️ 因此升级 electron-builder 前必须先确认打包机的 macOS 最低版本：要么只在新系统上出 dmg，要么给 `node_modules` 打补丁 / 用 `CUSTOM_DMGBUILD_PATH` 指向自行准备的 dmgbuild。**仓库当前没有任何 dmg 打包补丁脚本**，`rebuild` 只处理 sandbox、taglib-wasm 与原生模块。
+> ⚠️ 因此升级 electron-builder 前必须先确认打包机的 macOS 最低版本：要么只在新系统上出 dmg，要么给 `node_modules` 打补丁 / 用 `CUSTOM_DMGBUILD_PATH` 指向自行准备的 dmgbuild。**仓库当前没有任何 dmg 打包补丁脚本**，`rebuild` 只处理 sandbox 与原生模块。
 
 只在本机出 `.app`（跳过 dmg）：`yarn build:dir` → `release/${version}/mac/VutronMusic.app`。
 
 ## 原生模块
 
-安装依赖后的收尾由 `rebuild.js`（`postinstall`）完成，分三步：
+安装依赖后的收尾由 `rebuild.js`（`postinstall`）完成，分两步：
 
-1. 修补 `taglib-wasm` 的 `package.json`（`fix-taglib-wasm.js`）——这个改动会被打进安装包，所以 CI 也要执行；
-2. Linux 上给 `chrome-sandbox` 设置 setuid（`fix-sandbox.js`）——只有本地跑 Electron 才需要；
-3. macOS 上编译 tray / touchbar 插件到 `dist-native/`（`build-native.js`）——仅 darwin 有效。
+1. Linux 上给 `chrome-sandbox` 设置 setuid（`fix-sandbox.js`）——只有本地跑 Electron 才需要；
+2. macOS 上编译 tray / touchbar 插件到 `dist-native/`（`build-native.js`）——仅 darwin 有效。
 
 **不再使用 `electron-rebuild`**（旧流程是 `electron rebuild.js`，等于启动 Electron GUI 跑 electron-rebuild，在无图形环境的 CI 上又慢又容易失败）：
 
@@ -104,7 +103,7 @@ Referenced from: .../python/bin/python3.14
 - `sharp` 同样通过 `@img/sharp-<platform>-<arch>` 可选依赖分发预编译二进制；
 - 因此 `buildAssets/builder/config.js` 里设了 `npmRebuild: false`，electron-builder 打包时也不会再调 node-gyp。这同时避开了 Windows ARM64 的坑：`windows-11-arm` 镜像已换成 Visual Studio 2026，而 `node-gyp@11` 只认 VS 2019/2022，一旦触发编译就会报找不到 VS。
 
-需要临时跳过上述第 2、3 步时设置环境变量 `SKIP_REBUILD=true`。
+需要临时跳过上述两步时设置环境变量 `SKIP_REBUILD=true`。
 
 ### CI 里的安装：`yarn install --ignore-scripts`
 
@@ -114,7 +113,7 @@ CI 完全不执行安装脚本（`SKIP_REBUILD=true` 只是二道保险）。除
 - `windows-11-arm` 镜像只装了 **Visual Studio 2026**（`C:\Program Files\Microsoft Visual Studio\18\Enterprise`），`node-gyp@11` 只认 VS 2019/2022，configure 时直接报 `Could not find any Visual Studio installation to use` → `Install deps` 失败；
 - `register-scheme`（`electron-extension-installer` 的传递依赖，仅 dev 入口使用）也是 `node-gyp rebuild`，同样会失败（只是被标为 optional，不会中断安装）。
 
-跳过后需要单独执行的两件事，工作流里已有对应步骤：`npm run fix-taglib`（打补丁）与 `npm run build:native`（macOS 原生插件，用本机 Xcode 编译，不经 VS）。
+跳过后需要单独执行的一件事，工作流里已有对应步骤：`npm run build:native`（macOS 原生插件，用本机 Xcode 编译，不经 VS）。
 
 ## 代码签名
 
@@ -138,7 +137,6 @@ CI 完全不执行安装脚本（`SKIP_REBUILD=true` 只是二道保险）。除
 以下模块因平台原生依赖需从 asar 中解包：
 
 - `sharp` / `@img/*`（图像处理）
-- `taglib-wasm`（音频元数据读取）
 - `dist/main/workers/*.js`（Worker 线程入口）
 
 ## CI/CD（GitHub Actions）

@@ -31,7 +31,7 @@ const getFileName = (filePath: string) => {
 
 const getReplayGainFromMetadata = (metadata: IAudioMetadata | null) => {
   if (!metadata) return 0
-  let gain: number = metadata.format?.trackGain ?? metadata.common?.replaygain_track_gain?.dB ?? 0
+  let gain: number = metadata.format?.trackGain ?? metadata.common?.replayGainTrackGain?.dB ?? 0
   if (gain) return Number(gain)
   metadata.native?.iTunes?.forEach(({ id, value }) => {
     if (id.includes('replaygain_track_gain')) {
@@ -67,7 +67,7 @@ const parseMusicFile = async (data: { filePath: string }) => {
   // @ts-ignore
   const { common, format } = metadata
   const artists = splitArtist(common?.artist ?? null)
-  const albumArtist = splitArtist(common?.albumartist || common?.artist || null)
+  const albumArtist = splitArtist(common?.albumArtist || common?.artist || null)
   const album = common?.album ?? '未知专辑'
   const totalDuration = (format?.duration ?? 0) * 1000
 
@@ -80,8 +80,7 @@ const parseMusicFile = async (data: { filePath: string }) => {
     createTime: birthDate,
     size: stat.size,
     album,
-    albumArtist,
-    musicBrainzTrackId: common?.musicbrainz?.trackid || null
+    albumArtist
   }
 
   // 检查同名 .cue
@@ -97,12 +96,14 @@ const parseMusicFile = async (data: { filePath: string }) => {
       // 生成 CUE 分轨
       return cue.tracks.map((track) => ({
         ...baseTrack,
-        name: track.title || baseTrack.musicBrainzTrackId || '未知歌曲',
+        name: track.title || '未知歌曲',
         duration: track.durationMs,
         cueOffset: track.startMs,
         cueDuration: track.durationMs,
         no: track.no,
         artists: track.performer ? splitArtist(track.performer) : artists,
+        // MusicBrainz 录音 ID 属于整个文件，不能用来合并 CUE 分轨
+        musicBrainzTrackId: null,
         alias: []
       }))
     } catch (e) {
@@ -120,6 +121,7 @@ const parseMusicFile = async (data: { filePath: string }) => {
       cueDuration: 0,
       no: 0,
       artists,
+      musicBrainzTrackId: common?.mbRecordingId || null,
       alias: []
     }
   ]

@@ -16,7 +16,7 @@ VutronMusic 的文档分为三个维度：
 | [产品文档](product/) | PM / 设计师 / 产品爱好者 | 功能设计、用户故事、设计哲学、方法论 |
 | [技术规格](spec/) | 开发者 / AI 编码助手 | 数据库 Schema、插件 API、架构、IPC 通道 |
 | [架构决策](adr/) | 所有读者 | 8 个 ADR：插件架构、TrackSource 设计、Worker 模型、SQLite Schema、插件演进、歌词渲染演进等 |
-| [排错指南](troubleshooting/) | 遇到问题的用户 | 症状→原因→解决方案，覆盖 DNS/Linux/TagLib |
+| [排错指南](troubleshooting/) | 遇到问题的用户 | 症状→原因→解决方案，覆盖 DNS/Linux |
 | [归档](archive/) | 想了解历史的开发者 | 项目记忆：旧设计、迁移记录、架构演变 |
 
 > 💡 **为 AI / vibe-coding 准备**：会话启动时请先读 `AGENTS.md`（项目根目录），然后按任务类型查阅上表。

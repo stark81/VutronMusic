@@ -1,3 +1,4 @@
+import { editTags, hasFrontCover } from '../utils/audioTags'
 // 这里必须使用require的导包方式，否则会报错
 const { parentPort: coverPort } = require('node:worker_threads')
 const fs = require('node:fs')
@@ -8,27 +9,17 @@ const sharp = require('sharp')
 let currentPlayingPath: string | null = null
 let running = false
 
-const checkEmbeddedExist = async (filePath: string) => {
-  const { readPictures } = await import('taglib-wasm')
-  const decodedPath = decodeURI(filePath)
-  const picture = (await readPictures(decodedPath)).find((p) => p.type === 3)
-  return !!picture
-}
+const checkEmbeddedExist = (filePath: string) => hasFrontCover(decodeURI(filePath))
 
 const writeCoverToEmbedded = async (
   filePath: string,
   image: { pic: Buffer<ArrayBufferLike>; format: string }
 ) => {
   try {
-    const { replacePictureByType } = await import('taglib-wasm')
-    const decodedPath = decodeURI(filePath)
-
-    const modifiedBuffer = await replacePictureByType(decodedPath, {
-      mimeType: image.format,
-      data: image.pic,
-      type: 3
+    // 只替换正面封面，其他图片和标签保持不变；新文件写完才替换原文件
+    await editTags(decodeURI(filePath), {
+      cover: { format: image.format, data: new Uint8Array(image.pic) }
     })
-    await fs.promises.writeFile(decodedPath, Buffer.from(modifiedBuffer))
   } catch (error) {
     console.error(`写入封面图片 ${filePath} 失败:`, error)
   }
