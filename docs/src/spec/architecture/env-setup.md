@@ -105,7 +105,7 @@ rm -rf node_modules yarn.lock
 yarn install
 ```
 
-若 `postinstall` 阶段（`node rebuild.js`）报错，按报错类型处理。该脚本只做三件事：修补 `taglib-wasm`、Linux 上设置 `chrome-sandbox` 的 setuid、macOS 上编译 tray / touchbar 插件，**不再调用 `electron-rebuild`**（原生模块都走预编译二进制，详见 [构建与发布](./build-release)）。
+若 `postinstall` 阶段（`node rebuild.js`）报错，按报错类型处理。该脚本只做两件事：Linux 上设置 `chrome-sandbox` 的 setuid、macOS 上编译 tray / touchbar 插件，**不再调用 `electron-rebuild`**（原生模块都走预编译二进制，详见 [构建与发布](./build-release)）。
 
 | 报错 | 原因与处理 |
 | --- | --- |

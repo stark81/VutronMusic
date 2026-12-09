@@ -5,12 +5,7 @@ const baseConfig = {
   productName: 'VutronMusic',
   appId: 'io.github.stark81.VutronMusic',
   asar: true,
-  asarUnpack: [
-    '**/node_modules/sharp/**/*',
-    '**/node_modules/@img/**/*',
-    'dist/main/workers/*.js',
-    '**/node_modules/taglib-wasm/**/*'
-  ],
+  asarUnpack: ['**/node_modules/sharp/**/*', '**/node_modules/@img/**/*', 'dist/main/workers/*.js'],
   extends: null,
   artifactName: '${productName}-${version}_${os}_${arch}.${ext}',
   // 原生模块全部自带预编译产物，不需要 electron-builder 再跑 node-gyp：
