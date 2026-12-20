@@ -75,6 +75,8 @@ export const useSettingsStore = defineStore(
       isWordByWord: true,
       playedColor: '#ffff00', // 深色模式高亮颜色
       playedColorLight: '#ffff00', // 浅色模式高亮颜色
+      /** Touch Bar 常驻歌词：切换到其他应用时仍保持显示（macOS，私有 API 实现，默认开启） */
+      persistentTouchBar: true,
       enableExtension: true,
       showTray: true
     })
@@ -242,6 +244,13 @@ export const useSettingsStore = defineStore(
       }
     )
 
+    watch(
+      () => tray.persistentTouchBar,
+      (value) => {
+        window.mainApi?.send('setStoreSettings', { persistentTouchBar: value })
+      }
+    )
+
     watch(enableGlobalShortcut, (value) => {
       window.mainApi?.send('setStoreSettings', { enableGlobalShortcut: value })
     })
@@ -362,6 +371,8 @@ export const useSettingsStore = defineStore(
       // 界面缩放以渲染层持久化值为准：启动时同步一次，避免主进程残留旧值
       // （例如渲染层 localStorage 被清理后，主进程配置里还是 80%）
       window.mainApi?.send('setStoreSettings', { uiScale: general.uiScale })
+      // Touch Bar 常驻歌词同样以渲染层持久化值为准，启动时同步一次
+      window.mainApi?.send('setStoreSettings', { persistentTouchBar: tray.persistentTouchBar })
 
       window.mainApi?.invoke('get-lastfm-session').then((result: { name: string }) => {
         misc.lastfm.name = result.name

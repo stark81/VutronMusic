@@ -72,6 +72,7 @@ class TouchBarItem : public Napi::ObjectWrap<TouchBarItem> {
   Napi::Value SetWordByWord(const Napi::CallbackInfo& info);
   Napi::Value SetPlayedColor(const Napi::CallbackInfo& info);
   Napi::Value SetPlayedColorLight(const Napi::CallbackInfo& info);
+  Napi::Value SetPersistent(const Napi::CallbackInfo& info);
   Napi::Value OnButtonClick(const Napi::CallbackInfo& info);
   Napi::Value Install(const Napi::CallbackInfo& info);
   Napi::Value Destroy(const Napi::CallbackInfo& info);
@@ -90,6 +91,7 @@ void TouchBarItem::Init(Napi::Env env, Napi::Object exports) {
     InstanceMethod("setWordByWord", &TouchBarItem::SetWordByWord),
     InstanceMethod("setPlayedColor", &TouchBarItem::SetPlayedColor),
     InstanceMethod("setPlayedColorLight", &TouchBarItem::SetPlayedColorLight),
+    InstanceMethod("setPersistent", &TouchBarItem::SetPersistent),
     InstanceMethod("onButtonClick", &TouchBarItem::OnButtonClick),
     InstanceMethod("install", &TouchBarItem::Install),
     InstanceMethod("destroy", &TouchBarItem::Destroy),
@@ -140,6 +142,10 @@ Napi::Value TouchBarItem::SetLyric(const Napi::CallbackInfo& info) {
   bool hasTiming = info.Length() > 4 ? info[4].As<Napi::Boolean>().Value() : true;
   double lyricWidth = info.Length() > 5 ? info[5].As<Napi::Number>().DoubleValue() : 0;
   double offset = info.Length() > 6 ? info[6].As<Napi::Number>().DoubleValue() : 0;
+  NSString* translationText = @"";
+  if (info.Length() > 7 && info[7].IsString()) {
+    translationText = [NSString stringWithUTF8String:info[7].As<Napi::String>().Utf8Value().c_str()];
+  }
 
   NSMutableArray* wordArray = [NSMutableArray arrayWithCapacity:words.Length()];
   for (uint32_t i = 0; i < words.Length(); i++) {
@@ -150,9 +156,23 @@ Napi::Value TouchBarItem::SetLyric(const Napi::CallbackInfo& info) {
     [wordArray addObject:@{@"word": word, @"start": @(start), @"end": @(end)}];
   }
 
+  NSMutableArray* transWordArray = [NSMutableArray array];
+  if (info.Length() > 8 && info[8].IsArray()) {
+    Napi::Array transWords = info[8].As<Napi::Array>();
+    for (uint32_t i = 0; i < transWords.Length(); i++) {
+      Napi::Object w = transWords.Get(i).As<Napi::Object>();
+      NSString* word = [NSString stringWithUTF8String:w.Get("word").As<Napi::String>().Utf8Value().c_str()];
+      double start = w.Get("start").As<Napi::Number>().DoubleValue();
+      double end = w.Get("end").As<Napi::Number>().DoubleValue();
+      [transWordArray addObject:@{@"word": word, @"start": @(start), @"end": @(end)}];
+    }
+  }
+
   [manager_ updateLyricWithText:text words:wordArray lineStartMs:lineStart
                       lineEndMs:lineEnd hasWordTiming:hasTiming
-                     lyricWidth:lyricWidth offset:offset];
+                     lyricWidth:lyricWidth offset:offset
+                translationText:translationText
+               translationWords:transWordArray];
   return env.Undefined();
 }
 
@@ -204,6 +224,14 @@ Napi::Value TouchBarItem::SetPlayedColorLight(const Napi::CallbackInfo& info) {
     [[NSScanner scannerWithString:[hex substringWithRange:NSMakeRange(5, 2)]] scanHexInt:&b];
     NSColor* color = [NSColor colorWithRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:1.0];
     [manager_ setPlayedColorLight:color];
+  }
+  return info.Env().Undefined();
+}
+
+Napi::Value TouchBarItem::SetPersistent(const Napi::CallbackInfo& info) {
+  bool persistent = info.Length() > 0 && info[0].As<Napi::Boolean>().Value();
+  if (manager_) {
+    [manager_ setPersistent:persistent];
   }
   return info.Env().Undefined();
 }

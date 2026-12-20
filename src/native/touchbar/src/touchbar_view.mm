@@ -1,4 +1,5 @@
 #import "touchbar_view.h"
+#import <objc/message.h>
 
 @interface TouchbarManager ()
 - (NSButton*)createNativeButtonWithType:(ButtonType)type index:(NSInteger)index;
@@ -8,8 +9,51 @@
 // ================ 常量 ================
 static const CGFloat kTouchBarHeight = 30;
 static const CGFloat kButtonWidth = 44;
-static const CGFloat kLyricDefaultWidth = 300;
+static const CGFloat kLyricDefaultWidth = 600;
+static const CGFloat kSideGap = 16; // 左右并排（主歌词 | 翻译）时的中间间隔
 static const CGFloat kIconSize = 20;
+
+// ================ 跨应用常驻（私有 API） ================
+// macOS 没有公开接口能让 NSTouchBar 在其他应用处于前台时继续显示。
+// 这里使用与 Pock 等工具相同的系统模态 Touch Bar 接口，把触控栏接管为系统级常驻栏：
+//   +[NSTouchBar presentSystemModalTouchBar:placement:systemTrayItemIdentifier:]  (macOS 10.14+)
+// 旧版系统为 presentSystemModalFunctionBar:...，仅作兼容回退。
+// 运行时先探测 selector 是否存在，不存在时自动放弃常驻而不是崩溃。
+typedef void (*PresentSystemModalTouchBarFn)(Class, SEL, NSTouchBar*, NSInteger, id);
+typedef void (*DismissSystemModalTouchBarFn)(Class, SEL, NSTouchBar*);
+
+static SEL SystemModalPresentSelector(void) {
+  Class touchBarClass = NSClassFromString(@"NSTouchBar");
+  SEL sel = NSSelectorFromString(@"presentSystemModalTouchBar:placement:systemTrayItemIdentifier:");
+  if ([touchBarClass respondsToSelector:sel]) return sel;
+  sel = NSSelectorFromString(@"presentSystemModalFunctionBar:placement:systemTrayItemIdentifier:");
+  if ([touchBarClass respondsToSelector:sel]) return sel;
+  return NULL;
+}
+
+static SEL SystemModalDismissSelector(void) {
+  Class touchBarClass = NSClassFromString(@"NSTouchBar");
+  SEL sel = NSSelectorFromString(@"dismissSystemModalTouchBar:");
+  if ([touchBarClass respondsToSelector:sel]) return sel;
+  sel = NSSelectorFromString(@"dismissSystemModalFunctionBar:");
+  if ([touchBarClass respondsToSelector:sel]) return sel;
+  return NULL;
+}
+
+static void PresentSystemModalBar(NSTouchBar* touchBar) {
+  SEL sel = SystemModalPresentSelector();
+  if (!touchBar || !sel) return;
+  Class touchBarClass = NSClassFromString(@"NSTouchBar");
+  // placement = 0：只占用左侧应用区域，保留右侧系统控制条（亮度、音量、控制中心等不被抢占）
+  ((PresentSystemModalTouchBarFn)objc_msgSend)(touchBarClass, sel, touchBar, 0, nil);
+}
+
+static void DismissSystemModalBar(NSTouchBar* touchBar) {
+  SEL sel = SystemModalDismissSelector();
+  if (!touchBar || !sel) return;
+  Class touchBarClass = NSClassFromString(@"NSTouchBar");
+  ((DismissSystemModalTouchBarFn)objc_msgSend)(touchBarClass, sel, touchBar);
+}
 
 // ================ 辅助函数 ================
 static NSImage* FlipImageHorizontally(NSImage* source) {
@@ -230,12 +274,21 @@ static NSColor* DefaultButtonColor(void) {
 
 // ================ TouchbarLyricView ================
 @interface TouchbarLyricView () {
-  NSFont* _font;
+  NSFont* _font;         // 单行模式（无翻译）主歌词字体
+  NSFont* _smallFont;    // 左右布局（有翻译）主歌词字体
+  NSFont* _transFont;    // 翻译字体（与主歌词同字号）
+  NSFont* _mainFont;     // 当前使用的主歌词字体
   CGFloat _lyricAreaWidth;
   CGFloat _lastLayoutWidth;
 
+  CALayer* _mainClip;        // 主歌词裁剪区（左半区）
+  CALayer* _transClip;       // 翻译裁剪区（右半区）
+  CALayer* _dividerLayer;    // 左右区域之间的分隔线
   CATextLayer* _baseText;
   CATextLayer* _highlightText;
+  CATextLayer* _transText;          // 翻译文字（未播放色）
+  CATextLayer* _transHighlightText; // 翻译文字（已播放色，由遮罩驱动进度扫光）
+  CALayer* _transMaskLayer;         // 翻译进度遮罩
   CALayer* _maskLayer;
 
   // 动画参数
@@ -253,6 +306,8 @@ static NSColor* DefaultButtonColor(void) {
   NSString* _lastText;
   NSArray<NSDictionary*>* _lastWords;
   BOOL _lastHasTiming;
+  NSString* _lastTranslation;
+  NSArray<NSDictionary*>* _lastTransWords;
 
   NSColor* _playedColor;
   NSColor* _playedColorLight;
@@ -267,6 +322,11 @@ static NSColor* DefaultButtonColor(void) {
   _lyricAreaWidth = width;
   _lastLayoutWidth = width;
   _font = [NSFont systemFontOfSize:18 weight:NSFontWeightMedium];
+  _smallFont = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
+  _transFont = _smallFont; // 翻译与主歌词保持相同字号与字重
+  _mainFont = _font;
+  _lastTranslation = @"";
+  _lastTransWords = @[];
   _playbackRate = 1.0;
   _isPlaying = YES;
   _wBYw = YES;
@@ -276,15 +336,48 @@ static NSColor* DefaultButtonColor(void) {
   self.layer.masksToBounds = YES;
   self.translatesAutoresizingMaskIntoConstraints = NO;
 
+  // 左右并排布局：主歌词在左裁剪区，翻译在右裁剪区，各自居中/滚动互不干扰
+  _mainClip = [CALayer layer];
+  _mainClip.masksToBounds = YES;
+  _mainClip.frame = CGRectMake(0, 0, width, kTouchBarHeight);
+  [self.layer addSublayer:_mainClip];
+
   _baseText = [CATextLayer layer];
   _baseText.contentsScale = NSScreen.mainScreen.backingScaleFactor;
   _baseText.alignmentMode = kCAAlignmentLeft;
-  [self.layer addSublayer:_baseText];
+  [_mainClip addSublayer:_baseText];
 
   _highlightText = [CATextLayer layer];
   _highlightText.contentsScale = _baseText.contentsScale;
   _highlightText.alignmentMode = kCAAlignmentLeft;
-  [self.layer addSublayer:_highlightText];
+  [_mainClip addSublayer:_highlightText];
+
+  _transClip = [CALayer layer];
+  _transClip.masksToBounds = YES;
+  _transClip.hidden = YES;
+  [self.layer addSublayer:_transClip];
+
+  _transText = [CATextLayer layer];
+  _transText.contentsScale = _baseText.contentsScale;
+  _transText.alignmentMode = kCAAlignmentLeft;
+  _transText.hidden = YES;
+  [_transClip addSublayer:_transText];
+
+  _transHighlightText = [CATextLayer layer];
+  _transHighlightText.contentsScale = _baseText.contentsScale;
+  _transHighlightText.alignmentMode = kCAAlignmentLeft;
+  _transHighlightText.hidden = YES;
+  [_transClip addSublayer:_transHighlightText];
+
+  _transMaskLayer = [CALayer layer];
+  _transMaskLayer.backgroundColor = NSColor.blackColor.CGColor;
+  _transMaskLayer.anchorPoint = CGPointMake(0, 0.5);
+  _transHighlightText.mask = _transMaskLayer;
+
+  _dividerLayer = [CALayer layer];
+  _dividerLayer.backgroundColor = [NSColor colorWithWhite:1.0 alpha:0.25].CGColor;
+  _dividerLayer.hidden = YES;
+  [self.layer addSublayer:_dividerLayer];
 
   _maskLayer = [CALayer layer];
   _maskLayer.backgroundColor = NSColor.blackColor.CGColor;
@@ -308,26 +401,39 @@ static NSColor* DefaultButtonColor(void) {
                     lineEndMs:(double)lineEnd
                hasWordTiming:(BOOL)hasTiming
                   lyricWidth:(CGFloat)width
-                     offset:(double)offsetMs {
+                     offset:(double)offsetMs
+            translationText:(NSString*)translationText
+           translationWords:(NSArray<NSDictionary*>*)translationWords {
   _hasWordTiming = hasTiming;
   _lineStartMs = lineStart;
   _lineEndMs = lineEnd;
   _lastOffsetMs = offsetMs;
+
+  NSString* translation = translationText ?: @"";
+  _lastTranslation = translation;
+  _lastTransWords = translationWords ?: @[];
+  BOOL hasTranslation = translation.length > 0;
+  // 有翻译时左右并排显示：左侧主歌词用略小字号，右侧为翻译
+  _mainFont = hasTranslation ? _smallFont : _font;
 
   if (width > 0 && width != _lyricAreaWidth) {
     _lyricAreaWidth = width;
     _lastLayoutWidth = width;
   }
 
+  CGFloat areaWidth = _lyricAreaWidth;
+  CGFloat mainRegionWidth = hasTranslation ? (areaWidth - kSideGap) / 2.0 : areaWidth;
+  CGFloat transRegionWidth = hasTranslation ? areaWidth - kSideGap - mainRegionWidth : 0;
+
   // 测量文字宽度
-  CGFloat totalTextWidth = [text sizeWithAttributes:@{NSFontAttributeName: _font}].width;
+  CGFloat totalTextWidth = [text sizeWithAttributes:@{NSFontAttributeName: _mainFont}].width;
   _lastTotalTextWidth = totalTextWidth;
 
   // 逐字宽度
   NSMutableArray<NSNumber*>* spanWidths = [NSMutableArray array];
   for (NSDictionary* w in words) {
     NSString* word = w[@"word"] ?: @"";
-    CGFloat ww = [word sizeWithAttributes:@{NSFontAttributeName: _font}].width;
+    CGFloat ww = [word sizeWithAttributes:@{NSFontAttributeName: _mainFont}].width;
     [spanWidths addObject:@(ww)];
   }
 
@@ -338,22 +444,43 @@ static NSColor* DefaultButtonColor(void) {
   [CATransaction setDisableActions:YES];
   [_baseText removeAllAnimations];
   [_highlightText removeAllAnimations];
+  [_transText removeAllAnimations];
+  [_transHighlightText removeAllAnimations];
+  [_transMaskLayer removeAllAnimations];
   [_maskLayer removeAllAnimations];
   _baseText.speed = 1; _baseText.timeOffset = 0; _baseText.beginTime = 0;
   _highlightText.speed = 1; _highlightText.timeOffset = 0; _highlightText.beginTime = 0;
+  _transText.speed = 1; _transText.timeOffset = 0; _transText.beginTime = 0;
+  _transHighlightText.speed = 1; _transHighlightText.timeOffset = 0; _transHighlightText.beginTime = 0;
+  _transMaskLayer.speed = 1; _transMaskLayer.timeOffset = 0; _transMaskLayer.beginTime = 0;
   _maskLayer.speed = 1; _maskLayer.timeOffset = 0; _maskLayer.beginTime = 0;
 
-  CGFloat textHeight = _font.ascender - _font.descender;
-  CGFloat yPos = (kTouchBarHeight - textHeight) / 2.0; 
+  // 更新左右区域划分
+  if (hasTranslation) {
+    _mainClip.hidden = NO;
+    _mainClip.frame = CGRectMake(0, 0, mainRegionWidth, kTouchBarHeight);
+    _transClip.hidden = NO;
+    _transClip.frame = CGRectMake(mainRegionWidth + kSideGap, 0, transRegionWidth, kTouchBarHeight);
+    _dividerLayer.hidden = NO;
+    _dividerLayer.frame = CGRectMake(mainRegionWidth + kSideGap / 2.0 - 0.5, 5, 1, kTouchBarHeight - 10);
+  } else {
+    _mainClip.hidden = NO;
+    _mainClip.frame = CGRectMake(0, 0, areaWidth, kTouchBarHeight);
+    _transClip.hidden = YES;
+    _dividerLayer.hidden = YES;
+  }
 
-  // 短歌词居中、长歌词左对齐
-  CGFloat textX = (totalTextWidth <= _lyricAreaWidth) ? (_lyricAreaWidth - totalTextWidth) / 2.0 : 0;
+  CGFloat textHeight = _mainFont.ascender - _mainFont.descender;
+  CGFloat yPos = (kTouchBarHeight - textHeight) / 2.0;
+
+  // 短歌词在左侧区域内居中、长歌词左对齐（超出则滚动）
+  CGFloat textX = (totalTextWidth <= mainRegionWidth) ? (mainRegionWidth - totalTextWidth) / 2.0 : 0;
 
   NSColor* unplayed = DefaultButtonColor();
-  NSDictionary* baseAttrs = @{NSFontAttributeName: _font, NSForegroundColorAttributeName: unplayed};
+  NSDictionary* baseAttrs = @{NSFontAttributeName: _mainFont, NSForegroundColorAttributeName: unplayed};
   NSColor* played = [self playedColor];
   if (!hasTiming || !_wBYw) played = unplayed;
-  NSDictionary* playedAttrs = @{NSFontAttributeName: _font, NSForegroundColorAttributeName: played};
+  NSDictionary* playedAttrs = @{NSFontAttributeName: _mainFont, NSForegroundColorAttributeName: played};
 
   _baseText.string = [[NSAttributedString alloc] initWithString:text attributes:baseAttrs];
   _baseText.frame = CGRectMake(textX, yPos, totalTextWidth, textHeight);
@@ -380,6 +507,47 @@ static NSColor* DefaultButtonColor(void) {
 
   [CATransaction commit];
   [CATransaction flush];
+
+  // ====== 翻译（右侧区域，与主歌词同字号，带进度扫光） ======
+  CGFloat transTotalWidth = 0;
+  (void)translationWords; // 翻译进度直接复用主歌词逐字时间轴，这里无需单独计算翻译逐字宽度
+  if (hasTranslation) {
+    transTotalWidth = [translation sizeWithAttributes:@{NSFontAttributeName: _transFont}].width;
+    CGFloat transHeight = _transFont.ascender - _transFont.descender;
+    CGFloat transX = (transTotalWidth <= transRegionWidth) ? (transRegionWidth - transTotalWidth) / 2.0 : 0;
+    CGFloat transY = (kTouchBarHeight - transHeight) / 2.0;
+
+    NSColor* transUnplayed = DefaultButtonColor();
+    NSDictionary* transBaseAttrs = @{NSFontAttributeName: _transFont, NSForegroundColorAttributeName: transUnplayed};
+    NSColor* transPlayed = [self playedColor];
+    if (!_wBYw) transPlayed = transUnplayed;
+    NSDictionary* transPlayedAttrs = @{NSFontAttributeName: _transFont, NSForegroundColorAttributeName: transPlayed};
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _transText.hidden = NO;
+    _transText.string = [[NSAttributedString alloc] initWithString:translation attributes:transBaseAttrs];
+    _transText.frame = CGRectMake(transX, transY, transTotalWidth, transHeight);
+    _transText.opacity = 1;
+
+    _transHighlightText.hidden = NO;
+    _transHighlightText.string = [[NSAttributedString alloc] initWithString:translation attributes:transPlayedAttrs];
+    _transHighlightText.frame = _transText.frame;
+    _transHighlightText.opacity = 1;
+    _transMaskLayer.bounds = CGRectMake(0, 0, 0, kTouchBarHeight);
+    _transHighlightText.mask = _transMaskLayer;
+    [CATransaction commit];
+  } else {
+    transTotalWidth = 0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _transText.hidden = YES;
+    _transText.string = nil;
+    _transHighlightText.hidden = YES;
+    _transHighlightText.string = nil;
+    _transHighlightText.mask = nil;
+    [CATransaction commit];
+  }
 
   // 逐字高亮：根据当前 offset 计算 mask 宽度
     // 逐字高亮：使用 Core Animation 驱动 mask 宽度
@@ -443,8 +611,8 @@ static NSColor* DefaultButtonColor(void) {
   }
 
     // ====== 滚动动画 ======
-  if (totalTextWidth > _lyricAreaWidth) {
-    CGFloat scrollWidth = totalTextWidth - _lyricAreaWidth;
+  if (totalTextWidth > mainRegionWidth) {
+    CGFloat scrollWidth = totalTextWidth - mainRegionWidth;
     CGFloat startX = totalTextWidth / 2; // 从中心点开始滚动
 
     NSMutableArray<NSNumber*>* sKeyTimes = [NSMutableArray array];
@@ -458,9 +626,9 @@ static NSColor* DefaultButtonColor(void) {
       __block CGFloat curWidth = 0;
       for (NSUInteger i = 0; i < words.count; i++) {
         curWidth += [spanWidths[i] doubleValue];
-        if (curWidth <= _lyricAreaWidth / 2) continue; // 前 1/2 不滚动
+        if (curWidth <= mainRegionWidth / 2) continue; // 前 1/2 不滚动
 
-        CGFloat sWidth = MIN(curWidth - _lyricAreaWidth / 2, scrollWidth);
+        CGFloat sWidth = MIN(curWidth - mainRegionWidth / 2, scrollWidth);
         double end = [words[i][@"end"] doubleValue];
         double offset = MAX(MIN((end - lineStart) / lineDurationMs, 1), 0);
         if (sKeyTimes.count > 0 && offset < [sKeyTimes.lastObject doubleValue]) {
@@ -469,13 +637,13 @@ static NSColor* DefaultButtonColor(void) {
         [sKeyTimes addObject:@(offset)];
         [sValues addObject:@(startX - sWidth)];
 
-        if (curWidth - _lyricAreaWidth / 2 > scrollWidth) break; // 滚动完成
+        if (curWidth - mainRegionWidth / 2 > scrollWidth) break; // 滚动完成
       }
       [sKeyTimes addObject:@1.0];
       [sValues addObject:@(startX - scrollWidth)]; // 滚动到终点
     } else {
       // 非逐字：前 1/2 静止，中间匀速滚动，末尾停住
-      CGFloat p1 = (_lyricAreaWidth / 2) / totalTextWidth;
+      CGFloat p1 = (mainRegionWidth / 2) / totalTextWidth;
       CGFloat p2 = scrollWidth / totalTextWidth;
       sKeyTimes = [@[@0, @(p1), @(p1 + p2), @1] mutableCopy];
       sValues = [@[@(startX), @(startX), @(startX - scrollWidth), @(startX - scrollWidth)] mutableCopy];
@@ -502,7 +670,88 @@ static NSColor* DefaultButtonColor(void) {
     [_highlightText addAnimation:scrollAnim forKey:@"scroll"];
   }
 
+  // ====== 翻译滚动（右侧区域超宽时与主歌词同步匀速滚动） ======
+  if (hasTranslation && transTotalWidth > transRegionWidth && lineDurationMs > 0) {
+    CGFloat transScrollWidth = transTotalWidth - transRegionWidth;
+    CGFloat transStartX = transTotalWidth / 2;
+    CGFloat tp1 = (transRegionWidth / 2) / transTotalWidth;
+    CGFloat tp2 = transScrollWidth / transTotalWidth;
+    CAKeyframeAnimation* transScrollAnim = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
+    transScrollAnim.keyTimes = @[@0, @(tp1), @(tp1 + tp2), @1];
+    transScrollAnim.values = @[@(transStartX), @(transStartX), @(transStartX - transScrollWidth), @(transStartX - transScrollWidth)];
+    transScrollAnim.calculationMode = kCAAnimationLinear;
+    transScrollAnim.duration = lineDurationMs / 1000.0;
+    transScrollAnim.removedOnCompletion = NO;
+    transScrollAnim.fillMode = kCAFillModeForwards;
+    double clampedTransOffset = MAX(0, MIN(offsetMs, lineDurationMs));
+    CFTimeInterval transNow = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    transScrollAnim.beginTime = transNow * _playbackRate - (clampedTransOffset / 1000.0);
+    _transText.speed = _playbackRate;
+    _transHighlightText.speed = _playbackRate;
+    [_transText addAnimation:transScrollAnim forKey:@"transScroll"];
+    [_transHighlightText addAnimation:transScrollAnim forKey:@"transScroll"];
+  }
 
+  // ====== 翻译进度扫光：与主歌词高亮严格同步（复用主歌词的逐字时间轴与进度比例） ======
+  if (hasTranslation) {
+    BOOL mainHighlightActive = _wBYw && hasTiming && words.count > 0;
+    if (!mainHighlightActive) {
+      // 主歌词没有逐字进度（或关闭了逐字高亮）时，翻译也不单独跑进度，保持静止
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      _transHighlightText.hidden = YES;
+      _transHighlightText.mask = nil;
+      [CATransaction commit];
+    } else if (lineDurationMs <= 0) {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      _transHighlightText.hidden = NO;
+      _transHighlightText.mask = _transMaskLayer;
+      _transMaskLayer.bounds = CGRectMake(0, 0, transTotalWidth, kTouchBarHeight);
+      [CATransaction commit];
+      [_transMaskLayer removeAnimationForKey:@"transMaskWidthAnim"];
+    } else if (totalTextWidth > 0) {
+      // 关键帧与主歌词动画完全相同：同一组词起点时间（wordTimes）对应相同的进度百分比，
+      // 翻译遮罩宽度只是按 transTotalWidth / totalTextWidth 等比缩放，因此两边扫光时刻一致。
+      NSMutableArray<NSNumber*>* transCumWidths = [NSMutableArray array];
+      NSMutableArray<NSNumber*>* transWordTimes = [NSMutableArray array];
+      __block CGFloat accWidth = 0;
+      for (NSUInteger i = 0; i < words.count; i++) {
+        double start = [words[i][@"start"] doubleValue];
+        double t = MAX(MIN((start - lineStart) / lineDurationMs, 1), 0);
+        if (transWordTimes.count > 0 && t < [transWordTimes.lastObject doubleValue]) {
+          t = [transWordTimes.lastObject doubleValue];
+        }
+        [transWordTimes addObject:@(t)];
+        [transCumWidths addObject:@((accWidth / totalTextWidth) * transTotalWidth)];
+        if (i < spanWidths.count) accWidth += [spanWidths[i] doubleValue];
+      }
+      [transWordTimes addObject:@1.0];
+      [transCumWidths addObject:@(transTotalWidth)];
+
+      CAKeyframeAnimation* transWidthAnim = [CAKeyframeAnimation animationWithKeyPath:@"bounds.size.width"];
+      transWidthAnim.keyTimes = transWordTimes;
+      transWidthAnim.values = transCumWidths;
+      transWidthAnim.calculationMode = kCAAnimationLinear;
+      transWidthAnim.duration = lineDurationMs / 1000.0;
+      transWidthAnim.removedOnCompletion = NO;
+      transWidthAnim.fillMode = kCAFillModeForwards;
+
+      double clampedOffsetMs = MAX(0, MIN(offsetMs, lineDurationMs));
+      CFTimeInterval now = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+      transWidthAnim.beginTime = now * _playbackRate - (clampedOffsetMs / 1000.0);
+
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      _transHighlightText.hidden = NO;
+      _transHighlightText.mask = _transMaskLayer;
+      _transMaskLayer.bounds = CGRectMake(0, 0, 0, kTouchBarHeight);
+      [_transMaskLayer removeAnimationForKey:@"transMaskWidthAnim"];
+      [_transMaskLayer addAnimation:transWidthAnim forKey:@"transMaskWidthAnim"];
+      [CATransaction commit];
+      _transMaskLayer.speed = _playbackRate;
+    }
+  }
 
   [CATransaction flush];
 
@@ -528,6 +777,12 @@ static NSColor* DefaultButtonColor(void) {
     CALayer* basePres = [_baseText presentationLayer];
     CGFloat curScrollX = basePres ? basePres.position.x : _baseText.position.x;
 
+    CALayer* transPres = [_transText presentationLayer];
+    CGFloat curTransScrollX = transPres ? transPres.position.x : _transText.position.x;
+
+    CALayer* transMaskPres = [_transMaskLayer presentationLayer];
+    CGFloat curTransMaskW = transMaskPres ? transMaskPres.bounds.size.width : _transMaskLayer.bounds.size.width;
+
     double lineDurMs = _lineEndMs - _lineStartMs;
     double offsetMs = 0;
     if (_lastTotalTextWidth > 0 && lineDurMs > 0) {
@@ -540,16 +795,27 @@ static NSColor* DefaultButtonColor(void) {
     [CATransaction setDisableActions:YES];
     [_baseText removeAllAnimations];
     [_highlightText removeAllAnimations];
+    [_transText removeAllAnimations];
+    [_transHighlightText removeAllAnimations];
+    [_transMaskLayer removeAllAnimations];
     [_maskLayer removeAllAnimations];
     _baseText.speed = 1; _baseText.timeOffset = 0; _baseText.beginTime = 0;
     _highlightText.speed = 1; _highlightText.timeOffset = 0; _highlightText.beginTime = 0;
+    _transText.speed = 1; _transText.timeOffset = 0; _transText.beginTime = 0;
+    _transHighlightText.speed = 1; _transHighlightText.timeOffset = 0; _transHighlightText.beginTime = 0;
+    _transMaskLayer.speed = 1; _transMaskLayer.timeOffset = 0; _transMaskLayer.beginTime = 0;
     _maskLayer.speed = 1; _maskLayer.timeOffset = 0; _maskLayer.beginTime = 0;
 
     _baseText.position = CGPointMake(curScrollX, _baseText.position.y);
     _highlightText.position = CGPointMake(curScrollX, _highlightText.position.y);
+    _transText.position = CGPointMake(curTransScrollX, _transText.position.y);
+    _transHighlightText.position = CGPointMake(curTransScrollX, _transHighlightText.position.y);
 
     if (_wBYw && _hasWordTiming) {
       _maskLayer.bounds = CGRectMake(0, 0, curMaskW, kTouchBarHeight);
+    }
+    if (_wBYw && _transHighlightText.mask != nil) {
+      _transMaskLayer.bounds = CGRectMake(0, 0, curTransMaskW, kTouchBarHeight);
     }
     [CATransaction commit];
   } else {
@@ -561,7 +827,9 @@ static NSColor* DefaultButtonColor(void) {
                       lineEndMs:_lineEndMs
                  hasWordTiming:_lastHasTiming
                     lyricWidth:_lastLyricWidth
-                       offset:_lastOffsetMs];
+                       offset:_lastOffsetMs
+                translationText:_lastTranslation
+               translationWords:_lastTransWords];
     }
   }
 }
@@ -578,7 +846,9 @@ static NSColor* DefaultButtonColor(void) {
                     lineEndMs:_lineEndMs
                hasWordTiming:_lastHasTiming
                   lyricWidth:_lastLyricWidth
-                     offset:offsetMs];
+                     offset:offsetMs
+              translationText:_lastTranslation
+             translationWords:_lastTransWords];
   } else {
     [self setAnimationsPaused:!playing];
   }
@@ -587,7 +857,7 @@ static NSColor* DefaultButtonColor(void) {
 - (void)setPlaybackRate:(double)rate {
   _playbackRate = rate;
   if (!_isPlaying) return;
-  NSArray* layers = @[_baseText, _highlightText, _maskLayer];
+  NSArray* layers = @[_baseText, _highlightText, _transText, _transHighlightText, _transMaskLayer, _maskLayer];
   CFTimeInterval refNow = [self.layer convertTime:CACurrentMediaTime() fromLayer:nil];
   for (CALayer* layer in layers) {
     CFTimeInterval currentLayerTime = (refNow - layer.beginTime) * layer.speed;
@@ -614,20 +884,44 @@ static NSColor* DefaultButtonColor(void) {
 
 - (void)layout {
   [super layout];
-  // NSTouchBar 调整宽度后，仅更新 text layer 的宽度（不重置动画）
+  // NSTouchBar 调整宽度后，仅更新裁剪区与文字位置（不重置动画）
   CGFloat w = self.bounds.size.width;
   if (w > 0 && w != _lastLayoutWidth) {
     _lastLayoutWidth = w;
     _lyricAreaWidth = w;
+
+    BOOL hasTranslation = _lastTranslation.length > 0;
+    CGFloat mainRegionWidth = hasTranslation ? (w - kSideGap) / 2.0 : w;
+    CGFloat transRegionWidth = hasTranslation ? w - kSideGap - mainRegionWidth : 0;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (hasTranslation) {
+      _mainClip.frame = CGRectMake(0, 0, mainRegionWidth, kTouchBarHeight);
+      _transClip.frame = CGRectMake(mainRegionWidth + kSideGap, 0, transRegionWidth, kTouchBarHeight);
+      _dividerLayer.frame = CGRectMake(mainRegionWidth + kSideGap / 2.0 - 0.5, 5, 1, kTouchBarHeight - 10);
+    } else {
+      _mainClip.frame = CGRectMake(0, 0, w, kTouchBarHeight);
+    }
+
     // 如果有歌词数据，重新计算居中位置
     if (_lastText && _lastTotalTextWidth > 0) {
-      CGFloat textX = (_lastTotalTextWidth <= w) ? (w - _lastTotalTextWidth) / 2.0 : 0;
-      CGFloat textHeight = _font.ascender - _font.descender;
+      CGFloat textX = (_lastTotalTextWidth <= mainRegionWidth) ? (mainRegionWidth - _lastTotalTextWidth) / 2.0 : 0;
+      CGFloat textHeight = _mainFont.ascender - _mainFont.descender;
       CGFloat yPos = (kTouchBarHeight - textHeight) / 2.0;
-      CGRect textFrame = CGRectMake(textX, yPos, _lastTotalTextWidth, textHeight); 
+      CGRect textFrame = CGRectMake(textX, yPos, _lastTotalTextWidth, textHeight);
       _baseText.frame = textFrame;
       _highlightText.frame = textFrame;
+      if (hasTranslation) {
+        CGFloat transWidth = [_lastTranslation sizeWithAttributes:@{NSFontAttributeName: _transFont}].width;
+        CGFloat transHeight = _transFont.ascender - _transFont.descender;
+        CGFloat transX = (transWidth <= transRegionWidth) ? (transRegionWidth - transWidth) / 2.0 : 0;
+        CGFloat transY = (kTouchBarHeight - transHeight) / 2.0;
+        _transText.frame = CGRectMake(transX, transY, transWidth, transHeight);
+        _transHighlightText.frame = _transText.frame;
+      }
     }
+    [CATransaction commit];
   }
 }
 
@@ -637,13 +931,27 @@ static NSColor* DefaultButtonColor(void) {
     NSAttributedString* attrStr = (NSAttributedString*)_baseText.string;
     NSString* plainText = attrStr.string;
     NSColor* unplayed = DefaultButtonColor(); // 白色
-    NSDictionary* baseAttrs = @{NSFontAttributeName: _font, NSForegroundColorAttributeName: unplayed};
+    NSDictionary* baseAttrs = @{NSFontAttributeName: _mainFont, NSForegroundColorAttributeName: unplayed};
     _baseText.string = [[NSAttributedString alloc] initWithString:plainText attributes:baseAttrs];
 
     NSColor* played = [self playedColor];
     if (!_hasWordTiming || !_wBYw) played = unplayed;
-    NSDictionary* playedAttrs = @{NSFontAttributeName: _font, NSForegroundColorAttributeName: played};
+    NSDictionary* playedAttrs = @{NSFontAttributeName: _mainFont, NSForegroundColorAttributeName: played};
     _highlightText.string = [[NSAttributedString alloc] initWithString:plainText attributes:playedAttrs];
+  }
+  if (_transText.string && !_transText.hidden &&
+      [_transText.string isKindOfClass:[NSAttributedString class]]) {
+    NSString* transPlain = ((NSAttributedString*)_transText.string).string;
+    NSColor* unplayed = DefaultButtonColor();
+    NSDictionary* transBaseAttrs = @{NSFontAttributeName: _transFont, NSForegroundColorAttributeName: unplayed};
+    _transText.string = [[NSAttributedString alloc] initWithString:transPlain attributes:transBaseAttrs];
+
+    if (_transHighlightText.string && [_transHighlightText.string isKindOfClass:[NSAttributedString class]]) {
+      NSColor* played = [self playedColor];
+      if (!_wBYw) played = unplayed;
+      NSDictionary* transPlayedAttrs = @{NSFontAttributeName: _transFont, NSForegroundColorAttributeName: played};
+      _transHighlightText.string = [[NSAttributedString alloc] initWithString:transPlain attributes:transPlayedAttrs];
+    }
   }
 }
 
@@ -651,62 +959,164 @@ static NSColor* DefaultButtonColor(void) {
 
 // ================ TouchbarManager ================
 static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
-static NSString* const kButtonItemBaseIdentifier = @"com.vutron.touchbar.button";
 
 @implementation TouchbarManager {
   NSMutableDictionary<NSString*, NSTouchBarItem*>* _itemsByIdentifier;
+  BOOL _persistent;
+  NSTimer* _persistTimer;
+  __weak NSWindow* _lastWindow;
+  id _becomeActiveObserver;
+  id _resignActiveObserver;
+  id _wakeObserver;
 }
 
 - (instancetype)init {
   self = [super init];
   if (!self) return nil;
   _isFMMode = NO;
+  _persistent = NO;
   _itemsByIdentifier = [NSMutableDictionary dictionary];
   [self setupTouchBar];
   return self;
 }
 
-- (void)setupTouchBar {
-  // 创建原生系统按钮（内部已绑定 target-action 到 self）
-  _prevButton = [self createNativeButtonWithType:ButtonTypePrev  index:0];
-  _playButton = [self createNativeButtonWithType:ButtonTypePlay  index:1];
-  _nextButton = [self createNativeButtonWithType:ButtonTypeNext  index:2];
-  _likeButton = [self createNativeButtonWithType:ButtonTypeLike  index:3];
+- (void)dealloc {
+  if (_persistTimer) {
+    [_persistTimer invalidate];
+    _persistTimer = nil;
+  }
+  if (_persistent) {
+    DismissSystemModalBar(_touchBar);
+  }
+  if (_becomeActiveObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:_becomeActiveObserver];
+  }
+  if (_resignActiveObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:_resignActiveObserver];
+  }
+  if (_wakeObserver) {
+    [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:_wakeObserver];
+  }
+}
 
+// ================ 跨应用常驻控制 ================
+
+- (BOOL)isPersistent {
+  return _persistent;
+}
+
+- (void)setPersistent:(BOOL)persistent {
+  if (![NSThread isMainThread]) {
+    __weak __typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf setPersistent:persistent];
+    });
+    return;
+  }
+  if (_persistent == persistent) return;
+  _persistent = persistent;
+
+  if (persistent) {
+    [self startPersistent];
+  } else {
+    [self stopPersistent];
+  }
+}
+
+- (void)startPersistent {
+  if (!SystemModalPresentSelector()) {
+    NSLog(@"[TouchBar] 当前系统不支持系统模态 Touch Bar 接口，无法开启跨应用常驻");
+    _persistent = NO;
+    return;
+  }
+
+  __weak __typeof(self) weakSelf = self;
+  if (!_becomeActiveObserver) {
+    NSOperationQueue* mainQueue = [NSOperationQueue mainQueue];
+    // 应用前后台切换时重新呈现，避免系统把系统模态栏收回
+    _becomeActiveObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:mainQueue
+                usingBlock:^(NSNotification* note) {
+                  (void)note;
+                  __strong __typeof(weakSelf) strongSelf = weakSelf;
+                  if (strongSelf && strongSelf->_persistent) {
+                    PresentSystemModalBar(strongSelf->_touchBar);
+                  }
+                }];
+    _resignActiveObserver = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSApplicationDidResignActiveNotification
+                    object:nil
+                     queue:mainQueue
+                usingBlock:^(NSNotification* note) {
+                  (void)note;
+                  __strong __typeof(weakSelf) strongSelf = weakSelf;
+                  if (strongSelf && strongSelf->_persistent) {
+                    PresentSystemModalBar(strongSelf->_touchBar);
+                  }
+                }];
+    // 睡眠唤醒后系统可能收回系统模态栏
+    _wakeObserver = [[[NSWorkspace sharedWorkspace] notificationCenter]
+        addObserverForName:NSWorkspaceDidWakeNotification
+                    object:nil
+                     queue:mainQueue
+                usingBlock:^(NSNotification* note) {
+                  (void)note;
+                  __strong __typeof(weakSelf) strongSelf = weakSelf;
+                  if (strongSelf && strongSelf->_persistent) {
+                    PresentSystemModalBar(strongSelf->_touchBar);
+                  }
+                }];
+  }
+
+  PresentSystemModalBar(_touchBar);
+
+  if (!_persistTimer) {
+    // 锁屏解锁、Touch Bar 进程重启或被其他应用抢占后，系统会收回系统模态栏。
+    // 只在完全不可见时重新呈现；正常显示期间不重复调用，避免打断歌词动画。
+    _persistTimer = [NSTimer scheduledTimerWithTimeInterval:1.5
+                                                    repeats:YES
+                                                      block:^(NSTimer* timer) {
+                                                        (void)timer;
+                                                        __strong __typeof(weakSelf) strongSelf = weakSelf;
+                                                        if (!strongSelf || !strongSelf->_persistent) return;
+                                                        if (!strongSelf->_touchBar.isVisible) {
+                                                          PresentSystemModalBar(strongSelf->_touchBar);
+                                                        }
+                                                      }];
+  }
+}
+
+- (void)stopPersistent {
+  if (_persistTimer) {
+    [_persistTimer invalidate];
+    _persistTimer = nil;
+  }
+  DismissSystemModalBar(_touchBar);
+  // 退出常驻后恢复窗口级 Touch Bar：VutronMusic 在前台时仍照常显示歌词
+  if (_lastWindow) {
+    _lastWindow.touchBar = _touchBar;
+  }
+}
+
+- (void)setupTouchBar {
+  // 只保留歌词显示，不再创建上一首/播放/下一首/喜欢等控制按钮
   // 创建歌词视图
   _lyricView = [[TouchbarLyricView alloc] initWithWidth:kLyricDefaultWidth];
 
   [_itemsByIdentifier removeAllObjects];
 
-  // 歌词 item（principal，居中）
+  // 歌词 item（占满应用区域，右侧系统控制条保持不变）
   NSCustomTouchBarItem* lyricItem =
       [[NSCustomTouchBarItem alloc] initWithIdentifier:kLyricItemIdentifier];
   lyricItem.view = _lyricView;
   lyricItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kLyricItemIdentifier] = lyricItem;
 
-  // 按钮 items（注意泛型改成 NSButton*）
-  NSArray<NSButton*>* buttons = @[_prevButton, _playButton, _nextButton, _likeButton];
-  for (NSUInteger i = 0; i < buttons.count; i++) {
-    NSString* identifier =
-        [NSString stringWithFormat:@"%@.%lu", kButtonItemBaseIdentifier, (unsigned long)i];
-    NSCustomTouchBarItem* item =
-        [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
-    item.view = buttons[i];
-    _itemsByIdentifier[identifier] = item;
-  }
-
   _touchBar = [[NSTouchBar alloc] init];
   _touchBar.delegate = self;
-  _touchBar.defaultItemIdentifiers = @[
-    @"com.vutron.touchbar.button.0",
-    @"com.vutron.touchbar.button.1",
-    @"com.vutron.touchbar.button.2",
-    @"com.vutron.touchbar.button.3",
-    NSTouchBarItemIdentifierFlexibleSpace,
-    kLyricItemIdentifier,
-    NSTouchBarItemIdentifierFlexibleSpace
-  ];
+  _touchBar.defaultItemIdentifiers = @[ kLyricItemIdentifier ];
 }
 
 // === 补全这个方法：创建系统原生按钮 ===
@@ -774,6 +1184,7 @@ static NSString* const kButtonItemBaseIdentifier = @"com.vutron.touchbar.button"
     }
   }
   if (window) {
+    _lastWindow = window;
     window.touchBar = _touchBar;
   }
 }
@@ -781,6 +1192,7 @@ static NSString* const kButtonItemBaseIdentifier = @"com.vutron.touchbar.button"
 - (void)installOnWindowWithView:(NSView*)view {
   NSWindow* window = [view window];
   if (window) {
+    _lastWindow = window;
     window.touchBar = _touchBar;
   } else {
     [self installOnWindow];
@@ -793,10 +1205,14 @@ static NSString* const kButtonItemBaseIdentifier = @"com.vutron.touchbar.button"
                     lineEndMs:(double)lineEnd
                hasWordTiming:(BOOL)hasTiming
                   lyricWidth:(CGFloat)width
-                     offset:(double)offsetMs {
+                     offset:(double)offsetMs
+            translationText:(NSString*)translationText
+           translationWords:(NSArray<NSDictionary*>*)translationWords {
   [_lyricView updateLyricWithText:text words:words lineStartMs:lineStart
                         lineEndMs:lineEnd hasWordTiming:hasTiming
-                       lyricWidth:width offset:offsetMs];
+                       lyricWidth:width offset:offsetMs
+                  translationText:translationText
+                 translationWords:translationWords];
 }
 
 - (void)setPlaying:(BOOL)playing progress:(double)progress {

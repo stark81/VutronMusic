@@ -32,7 +32,9 @@ typedef NS_ENUM(NSInteger, ButtonType) {
                     lineEndMs:(double)lineEnd
                hasWordTiming:(BOOL)hasTiming
                   lyricWidth:(CGFloat)width
-                     offset:(double)offsetMs;
+                     offset:(double)offsetMs
+            translationText:(NSString*)translationText
+           translationWords:(NSArray<NSDictionary*>*)translationWords;
 
 - (void)setPlaying:(BOOL)playing progress:(double)progress;
 - (void)setPlaybackRate:(double)rate;
@@ -58,6 +60,10 @@ typedef NS_ENUM(NSInteger, ButtonType) {
 - (void)installOnWindow;
 - (void)installOnWindowWithView:(NSView*)view;
 
+// 跨应用常驻：通过系统模态 Touch Bar 私有接口，切换到其他应用后仍保持显示
+- (void)setPersistent:(BOOL)persistent;
+- (BOOL)isPersistent;
+
 // 代理到 lyricView
 - (void)updateLyricWithText:(NSString*)text
                       words:(NSArray<NSDictionary*>*)words
@@ -65,7 +71,9 @@ typedef NS_ENUM(NSInteger, ButtonType) {
                     lineEndMs:(double)lineEnd
                hasWordTiming:(BOOL)hasTiming
                   lyricWidth:(CGFloat)width
-                     offset:(double)offsetMs;
+                     offset:(double)offsetMs
+            translationText:(NSString*)translationText
+           translationWords:(NSArray<NSDictionary*>*)translationWords;
 
 - (void)setPlaying:(BOOL)playing progress:(double)progress;
 - (void)setPlaybackRate:(double)rate;

@@ -368,6 +368,27 @@
               <div class="item">
                 <div class="left">
                   <div class="title">
+                    {{ $t('settings.tray.persistentTouchBar') }}
+                  </div>
+                  <div class="description">
+                    {{ $t('settings.tray.persistentTouchBarDesc') }}
+                  </div>
+                </div>
+                <div class="right">
+                  <div class="toggle">
+                    <input
+                      id="persistent-touchbar"
+                      v-model="persistentTouchBar"
+                      type="checkbox"
+                      name="persistent-touchbar"
+                    />
+                    <label for="persistent-touchbar"></label>
+                  </div>
+                </div>
+              </div>
+              <div class="item">
+                <div class="left">
+                  <div class="title">
                     {{ $t('settings.tray.showControl') }}
                   </div>
                 </div>
@@ -1471,6 +1492,7 @@ const {
   playedColor,
   playedColorLight,
   lyricWidth,
+  persistentTouchBar,
   enableExtension
 } = toRefs(tray.value)
 const { proxy, realIp } = toRefs(misc.value)
