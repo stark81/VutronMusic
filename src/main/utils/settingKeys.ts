@@ -25,6 +25,7 @@ const ALLOWED_SETTING_KEYS = new Set<string>([
   'lang',
   'lyricWidth',
   'musicQuality',
+  'persistentTouchBar',
   'playedColor',
   'playedColorLight',
   'proxy',

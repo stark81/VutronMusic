@@ -72,6 +72,11 @@ class TouchBarImpl implements YPMTouchBar {
       if (addon) {
         this._nativeItem = addon.createTouchBarItem({})
 
+        // 启动时恢复「常驻歌词」设置（切到其他应用仍显示 Touch Bar 歌词）
+        if (store.get('settings.persistentTouchBar')) {
+          this._nativeItem.setPersistent(true)
+        }
+
         // 延迟安装（窗口 show 后执行）
         const tryInstall = () => {
           if (this._installCalled) return
@@ -203,6 +208,9 @@ class TouchBarImpl implements YPMTouchBar {
     if (data.playedColorLight !== undefined) {
       this._nativeItem.setPlayedColorLight(data.playedColorLight)
     }
+    if (data.persistentTouchBar !== undefined) {
+      this._nativeItem.setPersistent(!!data.persistentTouchBar)
+    }
   }
 
   destroy(): void {
@@ -218,6 +226,16 @@ class TouchBarImpl implements YPMTouchBar {
 
   // ================ 内部方法 ================
 
+  /** 翻译歌词：优先翻译（tlyric），没有时回退到注音/罗马音（rlyric），连同逐字时间一起返回 */
+  private getTranslation(data: lyricLine): {
+    text: string
+    words: Array<{ word: string; start: number; end: number }>
+  } {
+    const trans = data.tlyric?.text ? data.tlyric : data.rlyric
+    if (!trans?.text) return { text: '', words: [] }
+    return { text: trans.text, words: trans.info || [] }
+  }
+
   private updateLyricNative(_data: lyricLine, seekOverride?: number): void {
     if (!this._nativeItem) return
     this._lastLyric = _data
@@ -225,6 +243,7 @@ class TouchBarImpl implements YPMTouchBar {
     if (seekOverride !== undefined) {
       offset = Math.max(0, seekOverride * 1000 - _data.start * 1000 + 50)
     }
+    const trans = this.getTranslation(_data)
     this._nativeItem.setLyric(
       _data.lyric?.text || '',
       _data.lyric?.info || [],
@@ -232,13 +251,16 @@ class TouchBarImpl implements YPMTouchBar {
       _data.end * 1000,
       !!_data.lyric?.info?.length,
       0,
-      offset
+      offset,
+      trans.text,
+      trans.words
     )
   }
 
   private updateSeek(seek: number): void {
     if (!this._nativeItem || !this._lastLyric) return
     const offset = Math.max(0, seek * 1000 - this._lastLyric.start * 1000 + 50)
+    const trans = this.getTranslation(this._lastLyric)
     this._nativeItem.setLyric(
       this._lastLyric.lyric?.text || '',
       this._lastLyric.lyric?.info || [],
@@ -246,7 +268,9 @@ class TouchBarImpl implements YPMTouchBar {
       this._lastLyric.end * 1000,
       !!this._lastLyric.lyric?.info?.length,
       0,
-      offset
+      offset,
+      trans.text,
+      trans.words
     )
   }
 

@@ -14,7 +14,7 @@ export interface YPMTouchBar {
 }
 
 export interface NativeTouchBarItem {
-  /** 设置歌词数据（含逐字时间戳） */
+  /** 设置歌词数据（含逐字时间戳与翻译行及其逐字时间） */
   setLyric(
     text: string,
     words: Array<{ word: string; start: number; end: number }>,
@@ -22,7 +22,9 @@ export interface NativeTouchBarItem {
     lineEnd: number,
     hasWordTiming?: boolean,
     lyricWidth?: number,
-    offset?: number
+    offset?: number,
+    translationText?: string,
+    translationWords?: Array<{ word: string; start: number; end: number }>
   ): void
 
   /** 播放/暂停 + 进度同步 */
@@ -45,6 +47,12 @@ export interface NativeTouchBarItem {
 
   /** 亮色模式下的已播放颜色 */
   setPlayedColorLight(hex: string): void
+
+  /**
+   * 跨应用常驻开关：开启后通过系统模态 Touch Bar 私有接口，
+   * 切换到其他应用时仍保持显示歌词与控制按钮。
+   */
+  setPersistent(persistent: boolean): void
 
   /** 注册按钮点击回调 */
   onButtonClick(callback: (index: number) => void): void

@@ -387,6 +387,8 @@
     },
     "tray": {
       "showLyric": "Show Tray Lyrics",
+      "persistentTouchBar": "Persistent Lyrics (Across Apps)",
+      "persistentTouchBarDesc": "Keep Touch Bar lyrics and controls visible even when another app is active (occupies the entire Touch Bar)",
       "showControl": "Show Control Buttons",
       "showIcon": "Show Tray Icon",
       "wordByWord": "Word-by-Word Highlight",
