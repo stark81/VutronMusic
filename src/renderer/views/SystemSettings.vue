@@ -1652,14 +1652,15 @@ const clearStreamMatchInfo = async () => {
 }
 
 const cacheSize = computed(() => {
-  const size = cacheTracksInfo.size
-  if (size < 1024 * 1024) {
-    return `${(size / 1024).toFixed(2)} KB`
-  } else if (size < 1024 * 1024 * 1024) {
-    return `${(size / 1024 / 1024).toFixed(2)} MB`
-  } else {
-    return `${(size / 1024 / 1024 / 1024).toFixed(2)} GB`
+  // Pick the unit after rounding, so 1048571 bytes reads "1.00 MB" and not "1024.00 KB"
+  const units = ['KB', 'MB', 'GB']
+  let value = cacheTracksInfo.size / 1024
+  let unit = 0
+  while (unit < units.length - 1 && Number(value.toFixed(2)) >= 1024) {
+    value /= 1024
+    unit++
   }
+  return `${value.toFixed(2)} ${units[unit]}`
 })
 
 const handleUpdate = () => {
