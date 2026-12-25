@@ -222,8 +222,10 @@ const { showLyrics, enableScrolling } = storeToRefs(stateStore)
 const pluginMusicStore = usePluginMusic()
 
 const formatTime = (time: number) => {
+  // round before splitting, so 59.6 s is 1:00 and not 0:60 (as CommonPlayer and CreativePlayer do)
+  time = Math.round(time)
   const minutes = Math.floor(time / 60)
-  const remainingSeconds = Math.round(time % 60)
+  const remainingSeconds = time % 60
   return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`
 }
 
