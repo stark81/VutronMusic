@@ -72,11 +72,6 @@ class TouchBarImpl implements YPMTouchBar {
       if (addon) {
         this._nativeItem = addon.createTouchBarItem({})
 
-        // 启动时恢复「常驻歌词」设置（切到其他应用仍显示 Touch Bar 歌词）
-        if (store.get('settings.persistentTouchBar')) {
-          this._nativeItem.setPersistent(true)
-        }
-
         // 延迟安装（窗口 show 后执行）
         const tryInstall = () => {
           if (this._installCalled) return
@@ -84,6 +79,10 @@ class TouchBarImpl implements YPMTouchBar {
           const handle = win.getNativeWindowHandle()
           this._nativeItem!.install(handle)
           this._installCalled = true
+          // 在 install 完成、_touchBar 就绪后再恢复「常驻歌词」设置
+          if (store.get('settings.persistentTouchBar')) {
+            this._nativeItem!.setPersistent(true)
+          }
         }
         win.once('show', tryInstall)
 
@@ -155,6 +154,9 @@ class TouchBarImpl implements YPMTouchBar {
         const handle = this._win.getNativeWindowHandle()
         this._nativeItem.install(handle)
         this._installCalled = true
+        if (store.get('settings.persistentTouchBar')) {
+          this._nativeItem.setPersistent(true)
+        }
       }
     } else if (this._touchBar) {
       this.updateTouchBarElectron({
@@ -177,14 +179,19 @@ class TouchBarImpl implements YPMTouchBar {
         this._nativeItem.setFMMode(data.isFM)
       }
       if (data.lyric !== undefined) {
-        this.updateLyricNative(data.lyric, data.seek)
-      }
-      if (data.line !== undefined) {
+        // 合并同一批推送中的 seek / line / setSeek，避免重复调用 setLyric 导致闪烁
+        const seek =
+          data.setSeek !== undefined
+            ? data.setSeek
+            : data.line !== undefined
+              ? data.line[1]
+              : data.seek
+        this.updateLyricNative(data.lyric, seek)
+      } else if (data.setSeek !== undefined) {
+        this.updateSeek(data.setSeek)
+      } else if (data.line !== undefined) {
         // line: [lineIndex, seekTime]
         this.updateSeek(data.line[1])
-      }
-      if (data.setSeek !== undefined) {
-        this.updateSeek(data.setSeek)
       }
       if (data.tWByW !== undefined) {
         this._nativeItem.setWordByWord(data.tWByW)
@@ -208,7 +215,7 @@ class TouchBarImpl implements YPMTouchBar {
     if (data.playedColorLight !== undefined) {
       this._nativeItem.setPlayedColorLight(data.playedColorLight)
     }
-    if (data.persistentTouchBar !== undefined) {
+    if (data.persistentTouchBar !== undefined && this._installCalled) {
       this._nativeItem.setPersistent(!!data.persistentTouchBar)
     }
   }
