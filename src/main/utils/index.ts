@@ -130,15 +130,24 @@ export const parseLyricString = (lyrics: string): lyricLine[] => {
       lyricMap.get(lyric.start)!.push(lyric)
     } else {
       const _line = _parseLrcLine(line)
-      const lyric = { start: _line.start, end: 0, lyric: { text: _line.cInfo } }
-      lrcResult.push(lyric)
+      for (const start of _line.starts) {
+        lrcResult.push({ start, end: 0, lyric: { text: _line.cInfo } })
+      }
     }
   }
+  lrcResult.sort((a, b) => a.start - b.start)
 
-  lrcResult.forEach((line, index) => {
-    const nextLine = lrcResult[index + 1]
-    if (nextLine) line.end = nextLine.start
+  // A line ends where the next later line starts (translations share its start).
+  let nextStart = 0
+  for (let i = lrcResult.length - 1; i >= 0; i--) {
+    const line = lrcResult[i]
+    if (i + 1 < lrcResult.length && lrcResult[i + 1].start > line.start) {
+      nextStart = lrcResult[i + 1].start
+    }
+    if (nextStart > line.start) line.end = nextStart
+  }
 
+  lrcResult.forEach((line) => {
     if (!lyricMap.has(line.start)) {
       lyricMap.set(line.start, [])
     }
@@ -303,16 +312,16 @@ const _parseLrcLine = (line: RegExpExecArray) => {
   const extractTimestampRegex = /\[(?<min>\d+):(?<sec>\d+)(?:\.|:)*(?<ms>\d+)*\]/g
 
   const { lyricTimestamps, content } = line.groups!
-  let start: number = 0
-
-  const match = extractTimestampRegex.exec(lyricTimestamps)
-  if (match?.groups) {
-    const { min, sec, ms } = match.groups
-    start = Number(min) * 60 + Number(sec) + Number(ms?.padEnd(3, '0') ?? 0) * 0.001
-    start = Number(start.toFixed(3))
+  // A line can carry several time tags ([00:12.00][01:30.00]chorus): it is sung at each of them.
+  const starts: number[] = []
+  for (const match of lyricTimestamps.matchAll(extractTimestampRegex)) {
+    const { min, sec, ms } = match.groups!
+    const time = Number(min) * 60 + Number(sec) + Number(ms?.padEnd(3, '0') ?? 0) * 0.001
+    starts.push(Number(time.toFixed(3)))
   }
+  if (!starts.length) starts.push(0)
   const cInfo = content.replace(/\[(\d+):(\d+)(?:\.|:)*(\d+)]/g, '').trim()
-  return { start, cInfo }
+  return { start: starts[0], starts, cInfo }
 }
 
 const _switchTime = (str: string, regex: RegExp) => {
@@ -446,8 +455,10 @@ export const lrcLyricParse = (data: {
 
   for (const line of data.lrc.lyric.trim().matchAll(extractyrcRegex)) {
     const _line = _parseLrcLine(line)
-    const lyric = { start: _line.start, end: 0, lyric: { text: _line.cInfo } }
-    result.splice(binarySearch(lyric), 0, lyric)
+    for (const start of _line.starts) {
+      const lyric = { start, end: 0, lyric: { text: _line.cInfo } }
+      result.splice(binarySearch(lyric), 0, lyric)
+    }
   }
 
   const lrcList = ['tlyric', 'romalrc'] as const
@@ -456,10 +467,11 @@ export const lrcLyricParse = (data: {
   lrcList.forEach((lrc) => {
     if (data[lrc]) {
       for (const line of data[lrc]?.lyric.trim().matchAll(extractyrcRegex)) {
-        const { start, cInfo } = _parseLrcLine(line)
-        const matchedLyric = result.find((lyric) => lyric.start === start)
-        if (!matchedLyric) continue
-        matchedLyric[lrcMap[lrc][0]] = { text: cInfo }
+        const { starts, cInfo } = _parseLrcLine(line)
+        for (const start of starts) {
+          const matchedLyric = result.find((lyric) => lyric.start === start)
+          if (matchedLyric) matchedLyric[lrcMap[lrc][0]] = { text: cInfo }
+        }
       }
     }
   })
