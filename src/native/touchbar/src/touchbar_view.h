@@ -41,6 +41,7 @@ typedef NS_ENUM(NSInteger, ButtonType) {
 - (void)setWordByWord:(BOOL)wBYw;
 - (void)setPlayedColor:(NSColor*)color;
 - (void)setPlayedColorLight:(NSColor*)color;
+- (void)setAreaWidth:(CGFloat)width;
 
 @end
 

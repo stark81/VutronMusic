@@ -227,12 +227,14 @@ class TouchBarImpl implements YPMTouchBar {
   private applyTouchBarMode(mode: 'default' | 'lyric' | 'persistent'): void {
     if (!this._nativeItem) return
     if (mode === 'default') {
+      // 先退出常驻再切换布局，避免出现 Present 后立刻 Dismiss
+      this._nativeItem.setPersistent(false)
       this._nativeItem.setShowControls(true)
-      this._nativeItem.setPersistent(false)
     } else if (mode === 'lyric') {
-      this._nativeItem.setShowControls(false)
       this._nativeItem.setPersistent(false)
+      this._nativeItem.setShowControls(false)
     } else {
+      // 先切为纯歌词布局再开启常驻，确保系统模态栏呈现的是最终布局
       this._nativeItem.setShowControls(false)
       this._nativeItem.setPersistent(true)
     }
