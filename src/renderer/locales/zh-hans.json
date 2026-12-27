@@ -439,6 +439,13 @@
       "showLyric": "显示状态栏歌词",
       "persistentTouchBar": "常驻歌词（跨应用显示）",
       "persistentTouchBarDesc": "开启后切换到其他应用时也始终显示 Touch Bar 歌词与控制按钮（会占用整条触控栏）",
+      "touchBarMode": {
+        "text": "Touch Bar 模式",
+        "desc": "切换原版控制布局、纯歌词或跨应用常驻歌词（跨应用常驻会占用整条触控栏）",
+        "default": "默认（控制按钮 + 歌词）",
+        "lyric": "纯歌词",
+        "persistent": "跨应用常驻"
+      },
       "showControl": "显示控制按钮",
       "showIcon": "显示托盘图标",
       "wordByWord": "逐字高亮",

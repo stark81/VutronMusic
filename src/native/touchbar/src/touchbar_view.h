@@ -64,6 +64,9 @@ typedef NS_ENUM(NSInteger, ButtonType) {
 - (void)setPersistent:(BOOL)persistent;
 - (BOOL)isPersistent;
 
+// 是否显示上一首/播放/下一首/喜欢等控制按钮
+- (void)setShowControls:(BOOL)showControls;
+
 // 代理到 lyricView
 - (void)updateLyricWithText:(NSString*)text
                       words:(NSArray<NSDictionary*>*)words

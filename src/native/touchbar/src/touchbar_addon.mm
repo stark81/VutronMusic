@@ -73,6 +73,7 @@ class TouchBarItem : public Napi::ObjectWrap<TouchBarItem> {
   Napi::Value SetPlayedColor(const Napi::CallbackInfo& info);
   Napi::Value SetPlayedColorLight(const Napi::CallbackInfo& info);
   Napi::Value SetPersistent(const Napi::CallbackInfo& info);
+  Napi::Value SetShowControls(const Napi::CallbackInfo& info);
   Napi::Value OnButtonClick(const Napi::CallbackInfo& info);
   Napi::Value Install(const Napi::CallbackInfo& info);
   Napi::Value Destroy(const Napi::CallbackInfo& info);
@@ -92,6 +93,7 @@ void TouchBarItem::Init(Napi::Env env, Napi::Object exports) {
     InstanceMethod("setPlayedColor", &TouchBarItem::SetPlayedColor),
     InstanceMethod("setPlayedColorLight", &TouchBarItem::SetPlayedColorLight),
     InstanceMethod("setPersistent", &TouchBarItem::SetPersistent),
+    InstanceMethod("setShowControls", &TouchBarItem::SetShowControls),
     InstanceMethod("onButtonClick", &TouchBarItem::OnButtonClick),
     InstanceMethod("install", &TouchBarItem::Install),
     InstanceMethod("destroy", &TouchBarItem::Destroy),
@@ -232,6 +234,14 @@ Napi::Value TouchBarItem::SetPersistent(const Napi::CallbackInfo& info) {
   bool persistent = info.Length() > 0 && info[0].As<Napi::Boolean>().Value();
   if (manager_) {
     [manager_ setPersistent:persistent];
+  }
+  return info.Env().Undefined();
+}
+
+Napi::Value TouchBarItem::SetShowControls(const Napi::CallbackInfo& info) {
+  bool showControls = info.Length() > 0 && info[0].As<Napi::Boolean>().Value();
+  if (manager_) {
+    [manager_ setShowControls:showControls];
   }
   return info.Env().Undefined();
 }

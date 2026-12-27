@@ -249,6 +249,8 @@ export type settingMap = {
   uiScale: number
   /** Touch Bar 常驻歌词：切换到其他应用时仍显示歌词与控制按钮 */
   persistentTouchBar: boolean
+  /** Touch Bar 模式：默认（控制按钮+歌词）/ 纯歌词 / 跨应用常驻 */
+  touchBarMode: 'default' | 'lyric' | 'persistent'
   proxy: { type: 0 | 1 | 2; address: string; port: number }
 }
 
