@@ -11,6 +11,8 @@ import store from '../store'
 
 import log from '../log'
 import { Worker } from 'worker_threads'
+import { isUtf8 } from 'node:buffer'
+import { parseSubtitle } from './subtitleParser'
 import { TrackInfoOrder, lyricLine } from '@/types/music'
 
 export const isFileExist = (file: string) => {
@@ -187,14 +189,12 @@ export const getLyricFromEmbedded = async (filePath: string) => {
 }
 
 export const getLyricFromPath = async (filePath: string) => {
-  let result: lyricLine[] = []
   const buffer = await fs.promises.readFile(filePath)
-  const detected = jschardet.detect(buffer)
-  const lyrics = iconv.decode(buffer, detected.encoding)
-  if (lyrics) {
-    result = parseLyricString(lyrics)
-  }
-  return result
+  // 自动检测对短的 UTF-8 日文常有误判，先验证原始字节。
+  const encoding = isUtf8(buffer) ? 'utf8' : jschardet.detect(buffer).encoding || 'gb18030'
+  const text = iconv.decode(buffer, encoding)
+  const parsed = parseSubtitle(text, path.extname(filePath).toLowerCase())
+  return parsed ?? parseLyricString(text)
 }
 
 // new

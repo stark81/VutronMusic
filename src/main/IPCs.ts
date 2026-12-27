@@ -18,6 +18,7 @@ import { Worker } from 'worker_threads'
 import type { Track as NewTrack, PluginId, Track } from '@/types/plugin'
 import { requestUserAuth, scrobbleTrack, updateNowPlaying } from './utils/lastfm'
 import { pluginManager } from './pluginManager'
+import { PluginResultSchema } from '../types/schemas'
 import { PluginInstance } from './utils/pluginManager'
 import { initMap, osdMap, settingMap, statusMap } from '@/types/music'
 import { deleteScreenshot, saveScreenshot } from './utils/screenshotStore'
@@ -1328,6 +1329,12 @@ async function initPluginIpcMain() {
         return pa - pb
       })
 
+      // 仅在用户首选自身插件时，避免在线匹配的分数覆盖本地时间轴。
+      if (callingPluginType === 'local' && priority[0] === 'self') {
+        const own = candidates.findIndex((candidate) => candidate.pluginId === pluginId)
+        if (own > 0) candidates.unshift(...candidates.splice(own, 1))
+      }
+
       // 遍历候选，返回第一个成功的
       const pluginEnable = store.get('pluginEnable') as PluginEnableState
       let failed = 0
@@ -1336,7 +1343,9 @@ async function initPluginIpcMain() {
         const pType = pluginManager.get(candidate.pluginId)?.meta?.type
         if (!isPluginTypeEnabled(pluginEnable, pType)) continue
         try {
-          const result = await pluginManager.call(candidate.pluginId, 'getLyric', candidate.ctx)
+          const result = PluginResultSchema.getLyric.parse(
+            await pluginManager.call(candidate.pluginId, 'getLyric', candidate.ctx)
+          )
           if (result?.code !== 200) {
             failed += 1
             continue

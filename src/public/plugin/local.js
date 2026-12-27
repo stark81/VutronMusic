@@ -375,30 +375,15 @@ exports.resizePicUrl = (params) => {
   }
 }
 
-/**
- * 获取歌词
- *
- * 优先级：内嵌歌词 → 同目录 .lrc 文件
- * 需要 audioUtils.getEmbeddedLyric / getPathLyric 支持，
- * 这两个方法通过 Worker 消息向主进程发起请求，
- * 由主进程调用 music-metadata / fs 完成解析。
- */
-exports.getLyric = async (params) => {
-  const filePath = params.filePath
+// 外置字幕优先，带上同一音轨的其他可用版本，切换时不必重新读盘。
+exports.getLyric = async ({ filePath }) => {
   if (!filePath) return { code: 200, data: [] }
-
-  try {
-    const lrcFilePath = filePath.replace(/\.[^/.]+$/, '.lrc')
-    const pathLyric = await apis.utils.getPathLyric(lrcFilePath)
-    if (pathLyric && pathLyric.length) return { code: 200, data: pathLyric }
-
-    const embedded = await apis.utils.getEmbeddedLyric(filePath)
-    if (embedded && embedded.length) return { code: 200, data: embedded }
-
-    return { code: 200, data: [] }
-  } catch {
-    return { code: 200, data: [] }
+  const [primary, ...alternatives] = await apis.utils.getPathLyric(filePath, true)
+  if (primary) {
+    return { code: 200, data: primary.lines, subtitleName: primary.name, alternatives }
   }
+  const embedded = await apis.utils.getEmbeddedLyric(filePath)
+  return { code: 200, data: embedded || [] }
 }
 
 // ===================================================

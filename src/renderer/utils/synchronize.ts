@@ -34,7 +34,7 @@ const {
   seek
 } = storeToRefs(playerStore)
 const { tray } = storeToRefs(settingsStore)
-const { currentIndex } = storeToRefs(lyricStore)
+const { currentIndex, osdIndex } = storeToRefs(lyricStore)
 const { show, isLock, type, mode, translationMode } = storeToRefs(osdLyricStore)
 
 const silenceUrl = new URL('../assets/medias/Silence02s.mp3', import.meta.url).href
@@ -61,10 +61,15 @@ const currentLyric = computed(() => {
 })
 
 window.mainApi?.on('init-from-osd', () => {
+  lyricStore.updateIndex()
+  const time = getCurrentTime()
   window.mainApi?.send('synchronize-player-info', {
-    line: [currentIndex.value, getCurrentTime(), toRaw(currentLyric.value)],
+    lyrics: toRaw(lyrics.value),
+    line: [osdIndex.value, time],
+    rate: playbackRate.value,
+    lyricOffset: [lyricOffset.value, time],
     playing: playing.value,
-    seek: getCurrentTime(),
+    seek: time,
     title: `${currentTrack.value?.artists[0]?.name} - ${currentTrack.value?.name}`
   })
 })
@@ -101,7 +106,7 @@ watch(currentLyric, (value) => {
 })
 
 watch(
-  () => [currentIndex.value, progress.value],
+  () => [osdIndex.value, progress.value],
   (value) => {
     if (!show.value) return
     window.mainApi?.send('synchronize-player-info', {
@@ -181,7 +186,8 @@ watch(
 watch(lyrics, (value) => {
   if (!show.value) return
   window.mainApi?.send('synchronize-player-info', {
-    lyrics: toRaw(value)
+    lyrics: toRaw(value),
+    line: [osdIndex.value, getCurrentTime()]
   })
 })
 

@@ -3,6 +3,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useNormalStateStore } from './state'
 import { useSettingsStore } from './settings'
 import { useOsdLyricStore } from './osdLyric'
+import { subtitlePosition } from '../utils/subtitlePosition'
 import { LyricLine, Track } from '@/types/plugin'
 
 export const useLyricStore = defineStore(
@@ -15,6 +16,10 @@ export const useLyricStore = defineStore(
     let timer: ReturnType<typeof setTimeout>
     const lyrics = ref<LyricLine[]>([])
     const currentIndex = ref(-1)
+    const subtitleIndex = ref(-1)
+    const osdIndex = computed(() =>
+      lyrics.value[0]?.timedSubtitle ? subtitleIndex.value : currentIndex.value
+    )
     const offset = ref(0)
     const rate = ref(1)
     const isEnd = ref(false)
@@ -46,8 +51,11 @@ export const useLyricStore = defineStore(
       updateIndex()
     })
 
+    // 歌词可能在播放开始后才异步返回，此时也要立即预约下一次显示或清空。
+    watch(lyrics, updateIndex, { flush: 'sync' })
+
     watch(isEnd, (value) => {
-      if (value) return
+      if (value && !lyrics.value[0]?.timedSubtitle) return
       updateIndex()
     })
 
@@ -83,27 +91,30 @@ export const useLyricStore = defineStore(
     function refreshLineIdx() {
       if (!lyrics.value.length || !shouldGetLrcIndex.value) return
 
-      currentIndex.value = getLyricIndex(lyrics.value, 0, 1)
-      const nextLine = lyrics.value[currentIndex.value + 1]
-
-      if (nextLine) {
-        const driftTime = nextLine.start - (_getTime() + offset.value)
-        if (!_getPlayling()) return
-        timer = setTimeout(
-          () => {
-            if (!_getPlayling()) return
-            refreshLineIdx()
-          },
-          (driftTime * 1000) / _getRate()
-        )
+      let nextTime: number | undefined
+      if (lyrics.value[0]?.timedSubtitle) {
+        const position = subtitlePosition(lyrics.value, _getTime() + offset.value)
+        currentIndex.value = position.index
+        subtitleIndex.value = isEnd.value ? -1 : position.visibleIndex
+        nextTime = position.nextTime
+      } else {
+        currentIndex.value = getLyricIndex(lyrics.value, 0, 1)
+        nextTime = lyrics.value[currentIndex.value + 1]?.start
       }
+
+      if (nextTime === undefined || !_getPlayling() || isEnd.value) return
+      const delay = ((nextTime - (_getTime() + offset.value)) * 1000) / _getRate()
+      // 每次以音频时钟重新定位，避免变速、卡顿和定时器漂移累积误差。
+      timer = setTimeout(refreshLineIdx, Math.max(8, Math.min(delay, 2147483647)))
     }
 
     function updateIndex() {
       clearTimeout(timer)
-      if (!lyrics.value.length || !shouldGetLrcIndex.value) return
-      currentIndex.value = getLyricIndex(lyrics.value, 0, 1)
-      if (!_getPlayling() || isEnd.value) return
+      if (!lyrics.value.length) {
+        currentIndex.value = -1
+        subtitleIndex.value = -1
+        return
+      }
       refreshLineIdx()
     }
 
@@ -114,6 +125,7 @@ export const useLyricStore = defineStore(
 
     function updateRate(_rate: number) {
       rate.value = _rate
+      if (lyrics.value[0]?.timedSubtitle) updateIndex()
     }
 
     /** 设置歌词偏移并持久化到数据库 */
@@ -142,6 +154,7 @@ export const useLyricStore = defineStore(
       offset,
       noLyric,
       currentIndex,
+      osdIndex,
       isEnd,
 
       getLyricIndex,

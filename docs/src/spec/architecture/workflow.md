@@ -1,5 +1,5 @@
 ---
-last-updated: 2026-07-21
+last-updated: 2026-12-27
 title: 开发工作流
 order: 2
 last-reviewed: 2025-07-21
@@ -54,7 +54,7 @@ yarn dev → 启动 Vite HMR + Electron
 |  | `getPicFromApi(url)`, `getPicFromEmbedded(filePath)`, `getPicFromPath(filePath)` | 三种封面源的独立方法 |
 |  | `getPicColor(pic)` | 提取封面图的主色调（用于主题/背景着色） |
 | **歌词** | `getLyricFromMetadata(metadata)` | 从音频元数据标签提取歌词（支持 ID3v2/USLT/Vorbis/APEv2） |
-|  | `getLyricFromEmbedded(filePath)`, `getLyricFromPath(filePath)` | 从音频文件嵌入/同路径 .lrc 获取歌词 |
+|  | `getLyricFromEmbedded(filePath)`, `getLyricFromPath(filePath)` | 读取内嵌歌词或[外置歌词和字幕](./plugin/api.md) |
 |  | `parseLyricString(lyrics)` | 通用歌词解析器（自动识别 LRC/YRC/WRC 格式） |
 |  | `yrcLyricParse(data)`, `lrcLyricParse(data)` | 逐字(YRC) / 逐行(LRC) 专用解析 |
 | **缓存管理** | `deleteExcessCache(deleteAll?)` | 清理超出缓存限制的音频缓存 |
@@ -86,6 +86,8 @@ yarn dev → 启动 Vite HMR + Electron
 ③ 涉及 IPC / DB schema / 插件接口 / Store 持久化 → 额外 yarn test
 ④ 修改了核心代码后，检查对应文档的 `last-reviewed` 是否已过时 → 更新日期或修正内容
 ```
+
+运行 `yarn build:pre` 后可单独执行 `node tests/subtitleDesktop.mjs`，用临时资料库和静音 WAV 检查桌面字幕、跳转、暂停和版本切换。先退出正在运行的播放器，释放本地端口 41830。
 
 ## 禁区
 

@@ -1,5 +1,5 @@
 ---
-last-updated: 2026-11-25
+last-updated: 2026-12-27
 title: 插件 API 参考
 order: 6
 ---
@@ -67,6 +67,10 @@ order: 6
 | `matchTrack` | `{ name, album?, artists, duration }` | `{ code, data?: { confidence, sourceContext, picUrl? } }` |
 
 `songUrl` — 所有插件中**必须实现**的方法。`matchTrack` 用于跨平台音源匹配，返回 confidence 表示匹配置信度。
+
+内置本地插件的 `getLyric` 使用 `filePath` 查找已授权目录内的外置字幕。首选版本仍放在 `data` 中，`subtitleName` 为相对于音频所在目录的文件名，`alternatives` 为其他版本的 `{ name, lines }` 数组。这两个字段可省略。带有 `timedSubtitle: true` 的行按秒计时，桌面窗口在 `[start, end)` 内显示文本，空档清屏。
+
+支持 LRC、WebVTT、SRT、ASS、SSA 和包含对应时间轴的 TXT。比如 `01.mp3` 可以匹配 `01.lrc`、`01.mp3.vtt` 或 `01.zh-CN.srt`。同目录优先，跨目录只搜索当前专辑或作品范围，遇到多个同等匹配的音轨时跳过该字幕。ASS/SSA 仅显示文本。
 
 ### 专辑 (5)
 
