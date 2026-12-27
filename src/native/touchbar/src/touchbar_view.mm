@@ -506,7 +506,6 @@ static NSColor* DefaultButtonColor(void) {
   }
 
   [CATransaction commit];
-  [CATransaction flush];
 
   // ====== 翻译（右侧区域，与主歌词同字号，带进度扫光） ======
   CGFloat transTotalWidth = 0;
@@ -1071,6 +1070,15 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
   }
 
   PresentSystemModalBar(_touchBar);
+
+  // 冷启动 install 后窗口/Control Strip 可能尚未就绪，延迟 500ms 再呈现一次
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                 dispatch_get_main_queue(), ^{
+                   __strong __typeof(weakSelf) strongSelf = weakSelf;
+                   if (strongSelf && strongSelf->_persistent) {
+                     PresentSystemModalBar(strongSelf->_touchBar);
+                   }
+                 });
 
   if (!_persistTimer) {
     // 锁屏解锁、Touch Bar 进程重启或被其他应用抢占后，系统会收回系统模态栏。
