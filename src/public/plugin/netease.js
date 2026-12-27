@@ -2135,7 +2135,7 @@ exports.fmTrash = async (params) => {
 }
 
 exports.intelligencePlaylist = async (params) => {
-  const idx = Math.floor(Math.random() * params.trackIds.length + 1)
+  const idx = Math.floor(Math.random() * params.trackIds.length)
   const id = params.trackIds[idx]
   const result = await get('playmode/intelligence/list', { id, pid: params.id })
   const data = result.data.map((item) => formatTrack(item.songInfo, 64))
