@@ -79,10 +79,8 @@ class TouchBarImpl implements YPMTouchBar {
           const handle = win.getNativeWindowHandle()
           this._nativeItem!.install(handle)
           this._installCalled = true
-          // 在 install 完成、_touchBar 就绪后再恢复「常驻歌词」设置
-          if (store.get('settings.persistentTouchBar')) {
-            this._nativeItem!.setPersistent(true)
-          }
+          // 在 install 完成、_touchBar 就绪后再恢复 Touch Bar 模式
+          this.applyTouchBarMode(this.getStoredTouchBarMode())
         }
         win.once('show', tryInstall)
 
@@ -154,9 +152,7 @@ class TouchBarImpl implements YPMTouchBar {
         const handle = this._win.getNativeWindowHandle()
         this._nativeItem.install(handle)
         this._installCalled = true
-        if (store.get('settings.persistentTouchBar')) {
-          this._nativeItem.setPersistent(true)
-        }
+        this.applyTouchBarMode(this.getStoredTouchBarMode())
       }
     } else if (this._touchBar) {
       this.updateTouchBarElectron({
@@ -215,8 +211,30 @@ class TouchBarImpl implements YPMTouchBar {
     if (data.playedColorLight !== undefined) {
       this._nativeItem.setPlayedColorLight(data.playedColorLight)
     }
-    if (data.persistentTouchBar !== undefined && this._installCalled) {
+    if (data.touchBarMode !== undefined && this._installCalled) {
+      this.applyTouchBarMode(data.touchBarMode)
+    } else if (data.persistentTouchBar !== undefined && this._installCalled) {
       this._nativeItem.setPersistent(!!data.persistentTouchBar)
+    }
+  }
+
+  private getStoredTouchBarMode(): 'default' | 'lyric' | 'persistent' {
+    const mode = store.get('settings.touchBarMode') as string | undefined
+    if (mode === 'default' || mode === 'lyric' || mode === 'persistent') return mode
+    return store.get('settings.persistentTouchBar') ? 'persistent' : 'default'
+  }
+
+  private applyTouchBarMode(mode: 'default' | 'lyric' | 'persistent'): void {
+    if (!this._nativeItem) return
+    if (mode === 'default') {
+      this._nativeItem.setShowControls(true)
+      this._nativeItem.setPersistent(false)
+    } else if (mode === 'lyric') {
+      this._nativeItem.setShowControls(false)
+      this._nativeItem.setPersistent(false)
+    } else {
+      this._nativeItem.setShowControls(false)
+      this._nativeItem.setPersistent(true)
     }
   }
 

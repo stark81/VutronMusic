@@ -54,6 +54,9 @@ export interface NativeTouchBarItem {
    */
   setPersistent(persistent: boolean): void
 
+  /** 是否显示上一首/播放/下一首/喜欢等控制按钮 */
+  setShowControls(show: boolean): void
+
   /** 注册按钮点击回调 */
   onButtonClick(callback: (index: number) => void): void
 

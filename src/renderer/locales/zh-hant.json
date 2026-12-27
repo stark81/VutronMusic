@@ -388,6 +388,13 @@
       "showLyric": "顯示狀態列歌詞",
       "persistentTouchBar": "常駐歌詞（跨應用顯示）",
       "persistentTouchBarDesc": "開啟後切換到其他應用時也始終顯示 Touch Bar 歌詞與控制按鈕（會佔用整條觸控欄）",
+      "touchBarMode": {
+        "text": "Touch Bar 模式",
+        "desc": "切換原版控制佈局、純歌詞或跨應用常駐歌詞（跨應用常駐會佔用整條觸控欄）",
+        "default": "預設（控制按鈕 + 歌詞）",
+        "lyric": "純歌詞",
+        "persistent": "跨應用常駐"
+      },
       "showControl": "顯示控制按鈕",
       "showIcon": "顯示托盤圖示",
       "wordByWord": "逐字高亮",

@@ -957,11 +957,16 @@ static NSColor* DefaultButtonColor(void) {
 @end
 
 // ================ TouchbarManager ================
+static NSString* const kPrevItemIdentifier = @"com.vutron.touchbar.prev";
+static NSString* const kPlayItemIdentifier = @"com.vutron.touchbar.play";
+static NSString* const kNextItemIdentifier = @"com.vutron.touchbar.next";
+static NSString* const kLikeItemIdentifier = @"com.vutron.touchbar.like";
 static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
 
 @implementation TouchbarManager {
   NSMutableDictionary<NSString*, NSTouchBarItem*>* _itemsByIdentifier;
   BOOL _persistent;
+  BOOL _showControls;
   NSTimer* _persistTimer;
   __weak NSWindow* _lastWindow;
   id _becomeActiveObserver;
@@ -974,6 +979,7 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
   if (!self) return nil;
   _isFMMode = NO;
   _persistent = NO;
+  _showControls = YES;
   _itemsByIdentifier = [NSMutableDictionary dictionary];
   [self setupTouchBar];
   return self;
@@ -1108,12 +1114,63 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
   }
 }
 
-- (void)setupTouchBar {
-  // 只保留歌词显示，不再创建上一首/播放/下一首/喜欢等控制按钮
-  // 创建歌词视图
-  _lyricView = [[TouchbarLyricView alloc] initWithWidth:kLyricDefaultWidth];
+- (void)setShowControls:(BOOL)showControls {
+  if (![NSThread isMainThread]) {
+    __weak __typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf setShowControls:showControls];
+    });
+    return;
+  }
+  if (_showControls == showControls) return;
+  _showControls = showControls;
+  [self applyLayoutIdentifiers];
+}
 
+- (void)applyLayoutIdentifiers {
+  if (!_touchBar) return;
+  if (_showControls) {
+    _touchBar.defaultItemIdentifiers = @[
+      kPrevItemIdentifier,
+      kPlayItemIdentifier,
+      kNextItemIdentifier,
+      kLikeItemIdentifier,
+      kLyricItemIdentifier
+    ];
+  } else {
+    _touchBar.defaultItemIdentifiers = @[ kLyricItemIdentifier ];
+  }
+  if (_persistent) {
+    PresentSystemModalBar(_touchBar);
+  } else if (_lastWindow) {
+    _lastWindow.touchBar = _touchBar;
+  }
+}
+
+- (void)setupTouchBar {
+  _lyricView = [[TouchbarLyricView alloc] initWithWidth:kLyricDefaultWidth];
   [_itemsByIdentifier removeAllObjects];
+
+  _prevButton = [self createNativeButtonWithType:ButtonTypePrev index:0];
+  _playButton = [self createNativeButtonWithType:ButtonTypePlay index:1];
+  _nextButton = [self createNativeButtonWithType:ButtonTypeNext index:2];
+  _likeButton = [self createNativeButtonWithType:ButtonTypeLike index:3];
+
+  NSCustomTouchBarItem* prevItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kPrevItemIdentifier];
+  prevItem.view = _prevButton;
+  _itemsByIdentifier[kPrevItemIdentifier] = prevItem;
+
+  NSCustomTouchBarItem* playItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kPlayItemIdentifier];
+  playItem.view = _playButton;
+  _itemsByIdentifier[kPlayItemIdentifier] = playItem;
+
+  NSCustomTouchBarItem* nextItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kNextItemIdentifier];
+  nextItem.view = _nextButton;
+  _itemsByIdentifier[kNextItemIdentifier] = nextItem;
+
+  NSCustomTouchBarItem* likeItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kLikeItemIdentifier];
+  likeItem.view = _likeButton;
+  _itemsByIdentifier[kLikeItemIdentifier] = likeItem;
 
   // 歌词 item（占满应用区域，右侧系统控制条保持不变）
   NSCustomTouchBarItem* lyricItem =
@@ -1124,7 +1181,7 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
 
   _touchBar = [[NSTouchBar alloc] init];
   _touchBar.delegate = self;
-  _touchBar.defaultItemIdentifiers = @[ kLyricItemIdentifier ];
+  [self applyLayoutIdentifiers];
 }
 
 // === 补全这个方法：创建系统原生按钮 ===

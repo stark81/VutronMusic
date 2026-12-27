@@ -368,22 +368,24 @@
               <div class="item">
                 <div class="left">
                   <div class="title">
-                    {{ $t('settings.tray.persistentTouchBar') }}
+                    {{ $t('settings.tray.touchBarMode.text') }}
                   </div>
                   <div class="description">
-                    {{ $t('settings.tray.persistentTouchBarDesc') }}
+                    {{ $t('settings.tray.touchBarMode.desc') }}
                   </div>
                 </div>
                 <div class="right">
-                  <div class="toggle">
-                    <input
-                      id="persistent-touchbar"
-                      v-model="persistentTouchBar"
-                      type="checkbox"
-                      name="persistent-touchbar"
-                    />
-                    <label for="persistent-touchbar"></label>
-                  </div>
+                  <select v-model="touchBarMode">
+                    <option value="default">
+                      {{ $t('settings.tray.touchBarMode.default') }}
+                    </option>
+                    <option value="lyric">
+                      {{ $t('settings.tray.touchBarMode.lyric') }}
+                    </option>
+                    <option value="persistent">
+                      {{ $t('settings.tray.touchBarMode.persistent') }}
+                    </option>
+                  </select>
                 </div>
               </div>
               <div class="item">
@@ -1492,7 +1494,7 @@ const {
   playedColor,
   playedColorLight,
   lyricWidth,
-  persistentTouchBar,
+  touchBarMode,
   enableExtension
 } = toRefs(tray.value)
 const { proxy, realIp } = toRefs(misc.value)
