@@ -10,6 +10,7 @@
 static const CGFloat kTouchBarHeight = 30;
 static const CGFloat kButtonWidth = 44;
 static const CGFloat kLyricDefaultWidth = 600;
+static const CGFloat kLyricWithControlsWidth = 380;
 static const CGFloat kSideGap = 16; // 左右并排（主歌词 | 翻译）时的中间间隔
 static const CGFloat kIconSize = 20;
 
@@ -389,6 +390,30 @@ static NSColor* DefaultButtonColor(void) {
 
 - (CGSize)intrinsicContentSize {
   return NSMakeSize(_lyricAreaWidth, kTouchBarHeight);
+}
+
+- (void)setAreaWidth:(CGFloat)width {
+  if (width <= 0 || fabs(_lyricAreaWidth - width) < 0.5) return;
+  _lyricAreaWidth = width;
+  _lastLayoutWidth = width;
+  _lastLyricWidth = width;
+  [self invalidateIntrinsicContentSize];
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  self.frame = NSMakeRect(0, 0, width, kTouchBarHeight);
+  _mainClip.frame = CGRectMake(0, 0, width, kTouchBarHeight);
+  [CATransaction commit];
+  if (_lastText && _lastWords) {
+    [self updateLyricWithText:_lastText
+                        words:_lastWords
+                  lineStartMs:_lineStartMs
+                    lineEndMs:_lineEndMs
+               hasWordTiming:_lastHasTiming
+                  lyricWidth:width
+                     offset:_lastOffsetMs
+              translationText:_lastTranslation
+             translationWords:_lastTransWords];
+  }
 }
 
 - (NSColor*)playedColor {
@@ -1108,10 +1133,9 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
     _persistTimer = nil;
   }
   DismissSystemModalBar(_touchBar);
-  // 退出常驻后恢复窗口级 Touch Bar：VutronMusic 在前台时仍照常显示歌词
-  if (_lastWindow) {
-    _lastWindow.touchBar = _touchBar;
-  }
+  // 重建 NSTouchBar 实例，避免系统模态栏与窗口级 Touch Bar 状态冲突
+  // 以及 AppKit 对同一指针赋值时的 no-op 优化
+  [self rebuildTouchBarAndAttach];
 }
 
 - (void)setShowControls:(BOOL)showControls {
@@ -1124,64 +1148,82 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
   }
   if (_showControls == showControls) return;
   _showControls = showControls;
-  [self applyLayoutIdentifiers];
+  [self rebuildTouchBarAndAttach];
 }
 
-- (void)applyLayoutIdentifiers {
-  if (!_touchBar) return;
-  if (_showControls) {
-    _touchBar.defaultItemIdentifiers = @[
-      kPrevItemIdentifier,
-      kPlayItemIdentifier,
-      kNextItemIdentifier,
-      kLikeItemIdentifier,
-      kLyricItemIdentifier
-    ];
-  } else {
-    _touchBar.defaultItemIdentifiers = @[ kLyricItemIdentifier ];
-  }
-  if (_persistent) {
-    PresentSystemModalBar(_touchBar);
-  } else if (_lastWindow) {
-    _lastWindow.touchBar = _touchBar;
-  }
-}
+- (void)rebuildTouchBar {
+  CGFloat targetWidth = _showControls ? kLyricWithControlsWidth : kLyricDefaultWidth;
+  [_lyricView setAreaWidth:targetWidth];
 
-- (void)setupTouchBar {
-  _lyricView = [[TouchbarLyricView alloc] initWithWidth:kLyricDefaultWidth];
   [_itemsByIdentifier removeAllObjects];
 
-  _prevButton = [self createNativeButtonWithType:ButtonTypePrev index:0];
-  _playButton = [self createNativeButtonWithType:ButtonTypePlay index:1];
-  _nextButton = [self createNativeButtonWithType:ButtonTypeNext index:2];
-  _likeButton = [self createNativeButtonWithType:ButtonTypeLike index:3];
-
+  // 每次重建轻量 NSCustomTouchBarItem 包装（复用原有按钮与歌词视图），避免跨 NSTouchBar 实例冲突
   NSCustomTouchBarItem* prevItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kPrevItemIdentifier];
   prevItem.view = _prevButton;
+  prevItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kPrevItemIdentifier] = prevItem;
 
   NSCustomTouchBarItem* playItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kPlayItemIdentifier];
   playItem.view = _playButton;
+  playItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kPlayItemIdentifier] = playItem;
 
   NSCustomTouchBarItem* nextItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kNextItemIdentifier];
   nextItem.view = _nextButton;
+  nextItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kNextItemIdentifier] = nextItem;
 
   NSCustomTouchBarItem* likeItem = [[NSCustomTouchBarItem alloc] initWithIdentifier:kLikeItemIdentifier];
   likeItem.view = _likeButton;
+  likeItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kLikeItemIdentifier] = likeItem;
 
-  // 歌词 item（占满应用区域，右侧系统控制条保持不变）
   NSCustomTouchBarItem* lyricItem =
       [[NSCustomTouchBarItem alloc] initWithIdentifier:kLyricItemIdentifier];
   lyricItem.view = _lyricView;
   lyricItem.visibilityPriority = NSTouchBarItemPriorityHigh;
   _itemsByIdentifier[kLyricItemIdentifier] = lyricItem;
 
-  _touchBar = [[NSTouchBar alloc] init];
-  _touchBar.delegate = self;
-  [self applyLayoutIdentifiers];
+  NSTouchBar* newBar = [[NSTouchBar alloc] init];
+  newBar.delegate = self;
+  if (_showControls) {
+    newBar.defaultItemIdentifiers = @[
+      kPrevItemIdentifier,
+      kPlayItemIdentifier,
+      kNextItemIdentifier,
+      kLikeItemIdentifier,
+      NSTouchBarItemIdentifierFlexibleSpace,
+      kLyricItemIdentifier,
+      NSTouchBarItemIdentifierFlexibleSpace
+    ];
+  } else {
+    newBar.defaultItemIdentifiers = @[ kLyricItemIdentifier ];
+  }
+  _touchBar = newBar;
+}
+
+- (void)rebuildTouchBarAndAttach {
+  NSTouchBar* oldBar = _touchBar;
+  if (_persistent && oldBar) {
+    DismissSystemModalBar(oldBar);
+  }
+  [self rebuildTouchBar];
+  if (_persistent) {
+    PresentSystemModalBar(_touchBar);
+  } else if (_lastWindow) {
+    _lastWindow.touchBar = nil;
+    _lastWindow.touchBar = _touchBar;
+  }
+}
+
+- (void)setupTouchBar {
+  _lyricView = [[TouchbarLyricView alloc] initWithWidth:(_showControls ? kLyricWithControlsWidth : kLyricDefaultWidth)];
+  _prevButton = [self createNativeButtonWithType:ButtonTypePrev index:0];
+  _playButton = [self createNativeButtonWithType:ButtonTypePlay index:1];
+  _nextButton = [self createNativeButtonWithType:ButtonTypeNext index:2];
+  _likeButton = [self createNativeButtonWithType:ButtonTypeLike index:3];
+
+  [self rebuildTouchBar];
 }
 
 // === 补全这个方法：创建系统原生按钮 ===
@@ -1192,6 +1234,8 @@ static NSString* const kLyricItemIdentifier = @"com.vutron.touchbar.lyric";
   button.tag = index;
   button.imagePosition = NSImageOnly;
   button.contentTintColor = [NSColor whiteColor];
+  button.translatesAutoresizingMaskIntoConstraints = NO;
+  [button.widthAnchor constraintEqualToConstant:kButtonWidth].active = YES;
   
   // 使用 macOS 系统自带的矢量图标 (SF Symbols)
   NSString *iconName = @"";
