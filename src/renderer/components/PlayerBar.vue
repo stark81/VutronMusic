@@ -106,6 +106,15 @@
           </select>
         </label>
         <button-icon
+          v-if="isElectron && currentTrack"
+          class="download-current"
+          :title="$t('downloads.single')"
+          :aria-label="$t('downloads.single')"
+          @click.stop="downloadCurrent"
+        >
+          <svg-icon icon-class="download" />
+        </button-icon>
+        <button-icon
           :title="$t('player.nextUp')"
           :class="{
             active: route.name === 'next',
@@ -190,6 +199,7 @@ import SliderVue from 'vue-3-slider-component'
 import VueSlider from './VueSlider.vue'
 import { storeToRefs } from 'pinia'
 import { usePlayerStore } from '../store/player'
+import { useDownloadsStore } from '../store/downloads'
 import { useOsdLyricStore } from '../store/osdLyric'
 import { useNormalStateStore } from '../store/state'
 import { useSettingsStore } from '../store/settings'
@@ -203,6 +213,11 @@ import { Artist } from '@/types/plugin'
 const router = useRouter()
 const route = useRoute()
 
+const isElectron = window.env?.isElectron || false
+const downloads = useDownloadsStore()
+const downloadCurrent = () => {
+  if (currentTrack.value) return downloads.enqueue([currentTrack.value])
+}
 const playerStore = usePlayerStore()
 const { playNext, moveToFMTrash, playPrev, playOrPause, switchRepeatMode, toggleMute } = playerStore
 const {

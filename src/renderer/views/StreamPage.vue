@@ -81,6 +81,16 @@
               ><svg-icon icon-class="dropdown"
             /></span>
           </div>
+          <button
+            v-if="isBatchOp && isElectron"
+            type="button"
+            class="tab download-selected"
+            :title="$t('downloads.selected')"
+            :aria-label="$t('downloads.selected')"
+            @click="streamListRef?.downloadSelected()"
+          >
+            <svg-icon icon-class="download" />
+          </button>
           <div v-if="isBatchOp" class="tab" @click="finishBatchOp">{{
             $t('contextMenu.finish')
           }}</div>
@@ -305,6 +315,7 @@ const artistTabMenu = ref<InstanceType<typeof ContextMenu>>()
 const streamSearchBoxRef = ref<InstanceType<typeof SearchBox>>()
 const streamListRef = shallowRef<InstanceType<typeof TrackList>>()
 const tabsRowRef = ref()
+const isElectron = window.env?.isElectron || false
 const isBatchOp = ref(false)
 const show = ref(false)
 const lyric = ref<{ content: string }[]>([])
@@ -521,7 +532,7 @@ const addToPlaylist = () => {
 }
 
 const addTracksToQueue = () => {
-  // streamListRef.value?.addToQueue()
+  streamListRef.value?.addToQueue()
 }
 
 const finishBatchOp = () => {
@@ -611,7 +622,7 @@ const getRandomTrack = async () => {
 
 watch(modalOpen, (value) => {
   if (!value) {
-    isBatchOp.value = false
+    finishBatchOp()
   }
 })
 
@@ -858,6 +869,13 @@ onBeforeUnmount(() => {
           opacity: 0.88;
           background-color: var(--color-secondary-bg);
         }
+      }
+
+      .download-selected {
+        display: flex;
+        align-items: center;
+        color: inherit;
+        background: transparent;
       }
 
       .tab.active {

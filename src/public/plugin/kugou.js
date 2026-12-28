@@ -2234,6 +2234,21 @@ exports.subscribeAlbum = async (params) => {
   }
 }
 
+// A configured provider may supply a download URL separately from the stream.
+exports.downloadSource = async (params) => {
+  if (!params.hash) return { code: 404 }
+  const result = await get('privilege/lite', { hash: params.hash })
+  const item = result.data?.[0]
+  if (result.status !== 1 || !item?.download_url || item.freeTrialInfo || item.download_status === 0) {
+    return { code: 403 }
+  }
+  return {
+    code: 200,
+    url: item.download_url,
+    coverUrl: item.info?.image?.replace('{size}', '1024')
+  }
+}
+
 exports.songUrl = async (params) => {
   try {
     if (params.hash) {

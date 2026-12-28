@@ -17,6 +17,7 @@ import log from './log'
 import { Worker } from 'worker_threads'
 import type { Track as NewTrack, PluginId, Track } from '@/types/plugin'
 import { requestUserAuth, scrobbleTrack, updateNowPlaying } from './utils/lastfm'
+import { initMusicDownloads } from './downloads'
 import { pluginManager } from './pluginManager'
 import { PluginResultSchema } from '../types/schemas'
 import { PluginInstance } from './utils/pluginManager'
@@ -137,6 +138,7 @@ export default class IPCs {
     // initMprisIpcMain(win, mediaController)
     initOtherIpcMain(win)
     initPluginIpcMain()
+    const stopDownloads = initMusicDownloads(win)
     initSynchronizeIpcMain(win, lrc, tray, touchBar, mpris)
 
     // 自动缓存已在设置里开着时，重启后也要继续缓存（否则要重新开关一次才生效）
@@ -151,7 +153,7 @@ export default class IPCs {
       event.preventDefault()
       tray.destroyTray()
       win.hide()
-      coverWorker.postMessage({ type: 'finished' })
+      stopDownloads().finally(() => coverWorker.postMessage({ type: 'finished' }))
     })
   }
 }
@@ -1575,6 +1577,10 @@ async function initPluginIpcMain() {
       }
     ) => {
       try {
+        // Signed download URLs and server credentials belong to the main process.
+        if (typeof data.methodName !== 'string' || data.methodName === 'downloadSource') {
+          return { code: 403 }
+        }
         return pluginManager.call(data.pluginId, data.methodName, data.params)
       } catch (error) {
         return Promise.reject(error)

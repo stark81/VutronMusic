@@ -41,6 +41,19 @@
       <svg-icon class="icon" icon-class="local-music" />
     </button-icon>
     <button-icon
+      v-if="isElectron"
+      class="download-nav"
+      :class="{ active: isCurrentRoute('/downloads') }"
+      :data-tip="$t('downloads.title')"
+      :aria-label="$t('downloads.title')"
+      @click="handleRoute('/downloads')"
+    >
+      <svg-icon class="icon" icon-class="download" />
+      <span v-if="downloads.activeCount" class="queue-count">{{
+        downloads.activeCount > 99 ? '99+' : downloads.activeCount
+      }}</span>
+    </button-icon>
+    <button-icon
       :class="{ active: isCurrentRoute('/settings') }"
       :data-tip="`${$t('nav.settings')}`"
       @click="handleRoute('/settings')"
@@ -55,9 +68,11 @@ import ButtonIcon from './ButtonIcon.vue'
 import SvgIcon from './SvgIcon.vue'
 import { useRoute, useRouter } from 'vue-router'
 import { usePluginMusic } from '../store/pluginMusic'
+import { useDownloadsStore } from '../store/downloads'
 import { storeToRefs } from 'pinia'
 
 const pluginStore = usePluginMusic()
+const downloads = useDownloadsStore()
 const { enableLibrary, enableStream, enableLocal } = storeToRefs(pluginStore)
 
 const router = useRouter()
@@ -165,6 +180,19 @@ const isCurrentRoute = (path: string): boolean => {
       color: white;
     }
   }
+  .queue-count {
+    position: absolute;
+    top: -3px;
+    right: -2px;
+    min-width: 12px;
+    padding: 0 3px;
+    border-radius: 9px;
+    background: var(--color-primary);
+    color: white;
+    box-shadow: 0 0 0 2px var(--color-secondary-bg);
+    font-size: 11px;
+    line-height: 18px;
+  }
 }
 
 /*
@@ -177,7 +205,7 @@ const isCurrentRoute = (path: string): boolean => {
     padding: 8px;
 
     button {
-      margin: 6px 0;
+      margin: clamp(2px, calc((100vh - 440px) / 14), 6px) 0;
     }
   }
 }

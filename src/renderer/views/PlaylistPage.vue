@@ -38,6 +38,7 @@
           <ButtonTwoTone icon-class="play" @click="play">
             {{ $t('common.play') }}
           </ButtonTwoTone>
+          <DownloadPlaylistButton :name="playlist.name" :groups="downloadGroups" />
           <ButtonTwoTone
             v-if="['playlist-library', 'album-library'].includes(playlistType)"
             icon-class="floor-comment"
@@ -84,6 +85,7 @@
         <ButtonTwoTone class="play-button" icon-class="play" color="grey" @click="play">
           {{ $t('common.play') }}
         </ButtonTwoTone>
+        <DownloadPlaylistButton :name="playlist.name" :groups="downloadGroups" />
         <ButtonTwoTone color="grey" icon-class="floor-comment" @click="openComment">
           {{ '评论' }}
         </ButtonTwoTone>
@@ -114,6 +116,7 @@
         <ButtonTwoTone class="play-button" icon-class="play" color="grey" @click="play">
           {{ $t('common.play') }}
         </ButtonTwoTone>
+        <DownloadPlaylistButton :name="$t('downloads.liked')" :groups="downloadGroups" />
         <ButtonTwoTone
           v-if="playlistType === 'liked-library'"
           class="play-button"
@@ -212,6 +215,8 @@ import { formatDate, openExternal } from '../utils'
 import Cover from '../components/CoverBox.vue'
 import CommentPage from '../components/CommentPage.vue'
 import ButtonTwoTone from '../components/ButtonTwoTone.vue'
+import DownloadPlaylistButton from '../components/DownloadPlaylistButton.vue'
+import type { DownloadGroup } from '../utils/downloadPlaylist'
 import TrackList from '../components/VirtualTrackList.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import SearchBox from '../components/SearchBox.vue'
@@ -314,6 +319,26 @@ const isLikedSongsPage = computed(
 )
 
 const isLocalPlaylist = computed(() => pluginType.value === 'local' && !isLikedSongsPage.value)
+
+const downloadGroups = computed<DownloadGroup[]>(() => {
+  if (!isLikedSongsPage.value) {
+    const { pluginId, sourceContext, trackCount } = playlist.value
+    return [{ pluginId, sourceContext, trackCount, tracks: tracks.value }]
+  }
+
+  // Each service in the combined favorites view has its own pagination state.
+  const plugins = route.params.pluginId as PluginId[]
+  return plugins.map((pluginId) => {
+    const liked = pluginMusicStore.likedTracks[pluginId]
+    const playlist = pluginMusicStore.playlists[pluginId]?.liked
+    return {
+      pluginId,
+      sourceContext: liked?.sourceContext ?? {},
+      tracks: liked?.data ?? [],
+      trackCount: playlist?.trackCount ?? liked?.data.length ?? 0
+    }
+  })
+})
 
 const reorderMode = ref(false)
 
@@ -568,6 +593,7 @@ onMounted(() => {
     flex-direction: column;
     justify-content: center;
     flex: 1;
+    min-width: 0;
     margin-left: 56px;
     .title {
       font-size: 36px;
@@ -622,6 +648,8 @@ onMounted(() => {
     .buttons {
       margin-top: 32px;
       display: flex;
+      flex-wrap: wrap;
+      row-gap: 10px;
       align-items: center;
       button {
         margin-right: 16px;
@@ -685,6 +713,8 @@ onMounted(() => {
   .buttons {
     margin-top: 32px;
     display: flex;
+    flex-wrap: wrap;
+    row-gap: 10px;
     justify-content: center;
     align-items: center;
     button {
