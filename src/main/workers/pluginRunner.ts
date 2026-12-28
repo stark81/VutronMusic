@@ -253,7 +253,7 @@ const api = {
         parentPort?.postMessage({ type: 'LYRIC_EMBEDDED', filePath, requestId })
       })
     },
-    getPathLyric(filePath: string) {
+    getPathLyric(filePath: string, findSidecars = false) {
       return new Promise((resolve, reject) => {
         const requestId = Math.random().toString(36).slice(2)
         const requestTimeout = setTimeout(() => {
@@ -272,7 +272,11 @@ const api = {
             reject(err)
           }
         })
-        parentPort?.postMessage({ type: 'LYRIC_PATH', filePath, requestId })
+        parentPort?.postMessage({
+          type: findSidecars ? 'LYRIC_SIDECARS' : 'LYRIC_PATH',
+          filePath,
+          requestId
+        })
       })
     },
     checkFileExist(paths: string[]) {

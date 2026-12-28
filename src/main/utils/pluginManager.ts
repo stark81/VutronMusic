@@ -15,6 +15,7 @@ import { LyricLine } from '@/types/plugin'
 import type { PluginCapabilities } from '@/types/schemas'
 import log from '../log'
 import { isGrantedLocalResource, isGrantedPath } from './pathGrants'
+import { findSubtitleCandidates } from './subtitleMatcher'
 
 const dispatcher = new Agent({
   /**
@@ -197,6 +198,34 @@ export class PluginInstance {
           requestId: msg.requestId,
           data: embeddedLyric
         })
+        break
+      }
+
+      case 'LYRIC_SIDECARS': {
+        const audio = msg.filePath
+        const tracks: { name: string; lines: LyricLine[] }[] = []
+        try {
+          if (this.builtIn && this.meta.type === 'local' && isGrantedLocalResource(audio)) {
+            const files = await findSubtitleCandidates(audio, isGrantedLocalResource)
+            for (const file of files) {
+              if (!isGrantedLocalResource(file)) continue
+              try {
+                const lines = await getLyricFromPath(file)
+                if (lines.some((line) => line.lyric.text.trim())) {
+                  tracks.push({ name: path.relative(path.dirname(audio), file), lines })
+                }
+              } catch {
+                // 单份字幕损坏或被移动时继续尝试其他版本。
+              }
+            }
+          }
+        } finally {
+          this.worker.postMessage({
+            type: 'LYRIC_RESPONSE',
+            requestId: msg.requestId,
+            data: tracks
+          })
+        }
         break
       }
 

@@ -183,6 +183,12 @@
         >{{ option.name }}</div
       >
       <hr v-show="!isBatchOp" />
+      <div
+        v-show="!isBatchOp"
+        class="item local-folders"
+        @click="router.push({ name: 'login', params: { service: plugin, type: 'LocalDir' } })"
+        >{{ $t('localMusic.localMusicFolder.text') }}</div
+      >
       <div v-show="!isBatchOp" class="item" @click="scanLocalMusic">{{
         $t('contextMenu.reScan')
       }}</div>

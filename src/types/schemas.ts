@@ -265,6 +265,7 @@ export const WordSchema = z.object({
 })
 
 export const LyricLineSchema = z.object({
+  timedSubtitle: z.boolean().optional(),
   start: z.number(),
   end: z.number(),
   lyric: z.object({ text: z.string(), info: z.array(WordSchema).optional() }),
@@ -347,7 +348,14 @@ export const PluginResultSchema = {
     message: z.string().optional()
   }),
   doLogout: z.object({ code: z.number() }),
-  getLyric: z.object({ code: z.number(), data: z.array(LyricLineSchema) }),
+  getLyric: z.object({
+    code: z.number(),
+    data: z.array(LyricLineSchema),
+    subtitleName: z.string().optional(),
+    alternatives: z
+      .array(z.object({ name: z.string(), lines: z.array(LyricLineSchema) }))
+      .optional()
+  }),
   getBanner: z.object({ code: z.number(), data: z.array(BannerSchema) }),
   userPlaylist: z.object({
     code: z.number(),
