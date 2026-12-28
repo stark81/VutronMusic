@@ -47,6 +47,15 @@
           <ButtonTwoTone icon-class="play" @click="play">
             {{ $t('common.play') }}
           </ButtonTwoTone>
+          <ButtonTwoTone
+            v-if="isElectron"
+            class="download-album"
+            icon-class="download"
+            color="grey"
+            @click="downloads.enqueue(tracks, album?.name)"
+          >
+            {{ $t('downloads.album') }}
+          </ButtonTwoTone>
           <ButtonTwoTone icon-class="floor-comment" @click="openComment">
             {{ '评论' }}
           </ButtonTwoTone>
@@ -183,6 +192,7 @@ import { useI18n } from 'vue-i18n'
 import { useNormalStateStore } from '../store/state'
 import { usePluginMusic } from '../store/pluginMusic'
 import { usePlayerStore } from '../store/player'
+import { useDownloadsStore } from '../store/downloads'
 import { storeToRefs } from 'pinia'
 import { Album, AlbumDetail, PluginId, Track } from '@/types/plugin'
 
@@ -227,6 +237,8 @@ const toggleFullDescription = () => {
   showFullDescription.value = !showFullDescription.value
 }
 
+const isElectron = window.env?.isElectron || false
+const downloads = useDownloadsStore()
 const playerStore = usePlayerStore()
 const { isShuffle } = storeToRefs(playerStore)
 const { replacePlaylist } = playerStore
@@ -360,6 +372,7 @@ onMounted(() => {
     flex-direction: column;
     justify-content: center;
     flex: 1;
+    min-width: 0;
     margin-left: 56px;
     color: var(--color-text);
     .title {
@@ -408,6 +421,8 @@ onMounted(() => {
     .buttons {
       margin-top: 30px;
       display: flex;
+      flex-wrap: wrap;
+      row-gap: 10px;
       button {
         margin-right: 16px;
       }

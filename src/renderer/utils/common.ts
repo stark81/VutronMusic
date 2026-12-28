@@ -1,4 +1,7 @@
-import type { service } from '@/types/plugin'
+import type { service, Track } from '@/types/plugin'
+
+export const getTrackKey = (track: Track) =>
+  JSON.stringify([track.pluginId, track.id === '' ? [track.name, track.sourceContext] : track.id])
 
 export const getImagePath = (platform: string) => {
   return new URL(`../assets/images/${platform}.png`, import.meta.url).href

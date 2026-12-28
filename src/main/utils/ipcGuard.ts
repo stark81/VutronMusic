@@ -45,6 +45,7 @@ const OSD_ONLY_CHANNELS = new Set<string>([
 
 /** 只允许主窗口调用的高危通道（文件系统原语 / 窗口截图） */
 const MAIN_ONLY_CHANNELS = new Set<string>([
+  'music-download',
   'get-screenshot',
   'delete-screenshot',
   'getFilesInFolder',

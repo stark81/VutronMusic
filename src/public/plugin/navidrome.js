@@ -235,6 +235,7 @@ function formatTrack(item, idx) {
     type: meta.type,
     sourceContext: {
       id: item.mediaFileId || item.id || '',
+      coverId: item.albumId || item.mediaFileId || item.id,
       idx: idx + 1
     }
   }
@@ -696,6 +697,15 @@ exports.getTrackDetail = async (params) => {
     return { code: 200, data }
   } catch {
     return { code: 404, data: [] }
+  }
+}
+
+exports.downloadSource = (params) => {
+  if (!user.nativeToken || !params.id) return { code: 401 }
+  return {
+    code: 200,
+    url: buildSubsonicUrl('download', { id: params.id }),
+    coverUrl: buildSubsonicUrl('getCoverArt', { id: params.coverId || params.id, size: 1024 })
   }
 }
 

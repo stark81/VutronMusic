@@ -111,7 +111,8 @@ import { usePlayerStore } from '../store/player'
 import { usePluginMusic } from '../store/pluginMusic'
 import { useRouter } from 'vue-router'
 // import { useI18n } from 'vue-i18n'
-import { PluginId, Track } from '@/types/plugin'
+import { Track } from '@/types/plugin'
+import { getTrackKey } from '../utils/common'
 import { SourceType } from '@/types/music'
 import isEqual from 'lodash/isEqual'
 
@@ -254,19 +255,11 @@ const lyrics = computed(() => {
 })
 
 const isSelected = computed({
-  get: () => {
-    return selectedList.value.some((id) =>
-      isEqual(id, [track.value.pluginId, track.value.sourceContext])
-    )
-  },
+  get: () => selectedList.value.has(getTrackKey(track.value)),
   set: (value) => {
-    if (value) {
-      selectedList.value.push([track.value.pluginId, track.value.sourceContext])
-    } else {
-      selectedList.value = selectedList.value.filter((id) =>
-        isEqual(id, [track.value.pluginId, track.value.sourceContext])
-      )
-    }
+    const key = getTrackKey(track.value)
+    if (value) selectedList.value.set(key, track.value)
+    else selectedList.value.delete(key)
   }
 })
 
@@ -311,7 +304,7 @@ const likeThisSong = () => {
 }
 
 const isBatchOp = inject('isBatchOp', ref(false))
-const selectedList = inject('selectedList', ref<[PluginId, Record<string, any>][]>([]))
+const selectedList = inject('selectedList', ref(new Map<string, Track>()))
 const rightClickedTrack = inject('rightClickedTrack', ref({ id: 0 }))
 const playThisList = inject('playThisList') as (id: number | string) => void
 </script>

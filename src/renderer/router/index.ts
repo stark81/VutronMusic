@@ -51,6 +51,12 @@ const routes = [
     meta: { sourceType: 'local' as MusicType }
   },
   {
+    path: '/downloads',
+    name: 'downloads',
+    component: () => import('../views/DownloadsPage.vue'),
+    beforeEnter: () => (window.env?.isElectron ? true : '/settings')
+  },
+  {
     path: '/settings',
     name: 'settings',
     component: () => import('../views/SystemSettings.vue')

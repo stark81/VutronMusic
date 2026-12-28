@@ -106,6 +106,7 @@ export const defaultMap: {
   topAlbums: { code: 404, hasMore: false, albums: [], sourceContext: {} },
   rankTop: { code: 404, data: [] },
   rankList: { code: 404, data: [], sourceContext: {} },
+  downloadSource: { code: 404 },
   songUrl: { code: 404, data: { url: [], replayGain: -14, peak: 1 } },
   loginQrKey: { code: 404, data: { url: '', qrcode: '' } },
   loginQrCodeCheck: { code: 800 as const, message: '' },

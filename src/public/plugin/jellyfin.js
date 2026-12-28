@@ -164,6 +164,7 @@ const getPlaylistDetail = async (params) => {
 const formatTrack = (item, size = 512, showPlayCount = true) => {
   const sourceContext = {
     id: item.Id,
+    coverId: item.ImageTags?.Primary ? item.Id : item.AlbumId || item.Id,
     PlaylistItemId: item.PlaylistItemId || ''
   }
 
@@ -653,6 +654,18 @@ exports.resizePicUrl = (params) => {
   u.searchParams.set('fillWidth', `${size}`)
 
   return { code: 200, data: u.href }
+}
+
+exports.downloadSource = (params) => {
+  if (!user.token || !params.id) return { code: 401 }
+  const id = encodeURIComponent(params.id)
+  const coverId = encodeURIComponent(params.coverId || params.id)
+  return {
+    code: 200,
+    url: `${baseUrl}/Items/${id}/Download`,
+    coverUrl: `${baseUrl}/Items/${coverId}/Images/Primary?maxHeight=1024&maxWidth=1024`,
+    headers: exports.getStream(params).headers
+  }
 }
 
 exports.songUrl = async (params) => {

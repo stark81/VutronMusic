@@ -47,6 +47,7 @@ const mainAvailChannels: string[] = [
   'check-local-resource',
   'get-song-url',
   'plugin-method-call',
+  'music-download',
   'get-plugins',
   'upload-plugin',
   'get-source-priority',
@@ -61,6 +62,7 @@ const mainAvailChannels: string[] = [
   'synchronize-player-info'
 ]
 const rendererAvailChannels: string[] = [
+  'music-download-update',
   'msgHandleScanLocalMusicError',
   'scanLocalMusicDone',
   'scanLocalMusicProgress',

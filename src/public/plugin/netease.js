@@ -1110,19 +1110,40 @@ exports.getPlaylistDetail = async (params) => {
 }
 
 exports.getPlaylistTracks = async (params) => {
-  try {
-    const { trackIds, loadedIDs } = params
-    const ids = trackIds.filter((id) => !loadedIDs.includes(id)).join(',')
-    const result = await get('song/detail', { ids })
-    result.songs = mapTrackPlayableStatus(result.songs, result.privileges)
-    const data = result.songs.map((item) => formatTrack(item))
-    return {
-      code: result?.code ?? 200,
-      data,
-      sourceContext: { trackIds, loadedIDs: [...loadedIDs, ...data.map((item) => item.id)] }
-    }
-  } catch {
+  const { trackIds, loadedIDs } = params
+  if (!Array.isArray(trackIds) || !Array.isArray(loadedIDs)) {
     return { code: 404, data: [], sourceContext: {} }
+  }
+  // Limit the length of each song/detail URL. Preserve the cursor for a retry
+  // if a later batch fails, and keep favorites in playlist order.
+  const loaded = new Set(loadedIDs)
+  const remaining = [...new Set(trackIds)].filter((id) => !loaded.has(id))
+  const data = []
+  const batchSize = 500
+  let code = 200
+  for (let start = 0; start < remaining.length; start += batchSize) {
+    const batch = remaining.slice(start, start + batchSize)
+    try {
+      const result = await get('song/detail', { ids: batch.join(',') })
+      if (result?.code !== 200 || !Array.isArray(result.songs)) {
+        code = result?.code === 200 ? 404 : result?.code ?? 404
+        break
+      }
+      const songs = mapTrackPlayableStatus(result.songs, result.privileges)
+      const byId = new Map(songs.map((item) => [item.id, item]))
+      for (const id of batch) {
+        if (byId.has(id)) data.push(formatTrack(byId.get(id)))
+        loaded.add(id)
+      }
+    } catch {
+      code = 404
+      break
+    }
+  }
+  return {
+    code: data.length ? 200 : code,
+    data,
+    sourceContext: { ...params, loadedIDs: [...loaded] }
   }
 }
 
@@ -1534,6 +1555,27 @@ exports.getTrackDetail = async (params) => {
     return { code: 200, data: songs || [] }
   }
   return { code: 404, data: [] }
+}
+
+// Only use the download endpoint. A playback or trial URL is not a download grant.
+exports.downloadSource = async (params) => {
+  if (!params.id) return { code: 404 }
+  const result = await get('song/download/url', { id: params.id, br: 320000 })
+  const item = Array.isArray(result.data) ? result.data[0] : result.data
+  if (result.code !== 200 || !item?.url || item.freeTrialInfo || (item.code && item.code !== 200)) {
+    return { code: 403 }
+  }
+  let coverUrl
+  try {
+    const pic = /^https?:\/\//i.test(params.picUrl)
+      ? params.picUrl
+      : (await get('song/detail', { ids: params.id })).songs?.[0]?.al?.picUrl
+    const url = new URL(pic)
+    if (/\.music\.(126\.net|126\.com|163\.com)$/i.test(url.hostname)) {
+      coverUrl = exports.resizePicUrl({ url: pic, size: 1024 }).data
+    }
+  } catch {}
+  return { code: 200, url: item.url, coverUrl }
 }
 
 exports.songUrl = async (params) => {

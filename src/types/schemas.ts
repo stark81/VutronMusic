@@ -409,6 +409,12 @@ export const PluginResultSchema = {
     data: z.array(PlaylistSchema),
     sourceContext: z.record(z.string(), z.any())
   }),
+  downloadSource: z.object({
+    code: z.number(),
+    url: z.string().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    coverUrl: z.string().optional()
+  }),
   songUrl: z.object({
     code: z.number(),
     data: z.object({

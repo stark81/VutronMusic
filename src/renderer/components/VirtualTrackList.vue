@@ -43,7 +43,7 @@
             @dragstart="onDragStart(index)"
             @dragend="onDragEnd()"
             @dblclick="playThisList(item.id)"
-            @click.right="openMenu($event, item, index)"
+            @click.right="openMenu($event, item)"
           />
         </div>
       </template>
@@ -70,11 +70,17 @@
       <img v-if="image" :src="image" loading="lazy" />
       <div class="info">
         <div class="title">{{ rightClickedTrackComputed.name }}</div>
-        <div class="subtitle">{{ rightClickedTrackComputed.artists[0].name }}</div>
+        <div class="subtitle">{{ rightClickedTrackComputed.artists[0]?.name }}</div>
       </div>
     </div>
     <hr v-show="type !== 'CloudDisk'" />
     <div class="item" @click="play">{{ $t('contextMenu.play') }}</div>
+    <div
+      v-if="isElectron && type !== 'CloudDisk'"
+      class="item download-track"
+      @click="downloadTrack"
+      >{{ $t('downloads.single') }}</div
+    >
     <div
       class="item"
       @click="addToQueue([[rightClickedTrack.pluginId, rightClickedTrack.sourceContext]])"
@@ -125,6 +131,7 @@ import {
   toRefs,
   provide,
   ref,
+  shallowRef,
   computed,
   inject,
   onActivated,
@@ -135,6 +142,8 @@ import {
   nextTick
 } from 'vue'
 import { usePlayerStore } from '../store/player'
+import { useDownloadsStore } from '../store/downloads'
+import { getTrackKey } from '../utils/common'
 import { useNormalStateStore } from '../store/state'
 import { usePluginMusic } from '../store/pluginMusic'
 import VirtualScroll from './VirtualScrollNoHeight.vue'
@@ -206,8 +215,11 @@ const props = withDefaults(
 
 const { items, colunmNumber } = toRefs(props)
 const trackListMenuRef = ref<InstanceType<typeof ContextMenu>>()
-const selectedList = ref<[PluginId, Record<string, any>][]>([])
-const rightClickedTrackIndex = ref(-1)
+const selectedList = ref(new Map<string, Track>())
+const selectedTracks = computed(() => Array.from(selectedList.value.values()))
+const isElectron = window.env?.isElectron || false
+const downloads = useDownloadsStore()
+const downloadTarget = shallowRef<Track>()
 const showComment = ref(false)
 const rightClickedTrack = ref({
   id: 0,
@@ -238,7 +250,7 @@ const { services } = storeToRefs(pluginStore)
 const { pluginMethodCall, isAccountLoggedIn } = pluginStore
 
 const isSelectAll = computed(() => {
-  return selectedList.value.length === items.value.length
+  return items.value.every((track) => selectedList.value.has(getTrackKey(track)))
 })
 
 const currentSource = computed(() => ({
@@ -333,7 +345,7 @@ const closeMenu = async () => {
     album: { picUrl: '' },
     sourceContext: {}
   }
-  rightClickedTrackIndex.value = -1
+  downloadTarget.value = undefined
 }
 
 const accurateMatchTrack = () => {
@@ -344,14 +356,21 @@ const accurateMatchTrack = () => {
 }
 
 const selectAll = () => {
-  if (!isSelectAll.value) {
-    selectedList.value = items.value.map((track) => [track.pluginId, track.sourceContext])
-  } else {
-    selectedList.value = []
-  }
+  selectedList.value = isSelectAll.value
+    ? new Map()
+    : new Map(items.value.map((track) => [getTrackKey(track), track]))
 }
 const doFinish = () => {
-  selectedList.value = []
+  selectedList.value.clear()
+}
+
+const downloadSelected = () => {
+  if (!selectedTracks.value.length) return showToast(t('downloads.empty'))
+  return downloads.enqueue(selectedTracks.value)
+}
+
+const downloadTrack = () => {
+  if (downloadTarget.value) return downloads.enqueue([downloadTarget.value])
 }
 
 const play = () => {
@@ -364,9 +383,9 @@ const showInFolder = () => {
   window.mainApi?.send('msgShowInFolder', rightClickedTrackComputed.value.filePath)
 }
 
-const openMenu = (e: MouseEvent, track: { [key: string]: any }, index: number) => {
+const openMenu = (e: MouseEvent, track: Track) => {
+  downloadTarget.value = track
   merge(rightClickedTrack.value, track)
-  rightClickedTrackIndex.value = index
   trackListMenuRef.value?.openMenu(e)
 }
 
@@ -448,8 +467,9 @@ const addTrackToPlaylist = () => {
       showToast('在聚合视图下无法进行操作，请先选择具体的音源服务')
       return
     }
-    ids = selectedList.value.map((it) => ({ pluginId: it[0], sourceContext: it[1] }))
-    plugin = selectedList.value[0][0]
+    if (!selectedTracks.value.length) return
+    ids = selectedTracks.value.map(({ pluginId, sourceContext }) => ({ pluginId, sourceContext }))
+    plugin = selectedTracks.value[0].pluginId
   } else {
     ids = [
       {
@@ -495,14 +515,14 @@ const closeComment = () => {
     album: { picUrl: '' },
     sourceContext: {}
   }
-  rightClickedTrackIndex.value = -1
+  downloadTarget.value = undefined
 }
 
-const addToQueue = (ids: [PluginId, Record<string, any>][]) => {
-  if (!ids) {
-    ids = selectedList.value
+const addToQueue = (ids: [PluginId, Record<string, any>][] = []) => {
+  if (!ids.length) {
+    ids = selectedTracks.value.map(({ pluginId, sourceContext }) => [pluginId, sourceContext])
   }
-  addTrackToPlayNext(ids)
+  if (ids.length) addTrackToPlayNext(ids)
 }
 const updatePadding = inject('updatePadding') as (padding: number) => void
 const removeTrack = inject<(idx: number) => void>('removeTrack', () => {})
@@ -703,7 +723,7 @@ async function saveReorder() {
 provide('playThisList', playThisList)
 provide('selectedList', selectedList)
 provide('rightClickedTrack', rightClickedTrack)
-defineExpose({ selectAll, doFinish, addTrackToPlaylist, addToQueue, saveReorder })
+defineExpose({ selectAll, doFinish, downloadSelected, addTrackToPlaylist, addToQueue, saveReorder })
 
 onActivated(() => {
   if (props.isEnd) updatePadding(0)
