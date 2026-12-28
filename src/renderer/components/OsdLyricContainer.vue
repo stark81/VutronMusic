@@ -1,5 +1,7 @@
 <template>
+  <OsdSubtitle v-if="isSubtitle" :text="lyrics[currentIndex]?.lyric.text ?? ''" />
   <div
+    v-else
     class="container"
     :class="{
       lineMode,
@@ -43,6 +45,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, computed, nextTick } from 'vue'
 import { useOsdLyricStore } from '../store/osdLyric'
 import LyricLine from './LyricLine.vue'
+import OsdSubtitle from './OsdSubtitle.vue'
 import { storeToRefs } from 'pinia'
 import { lyricLine, statusMap, TranslationMode, word } from '@/types/music.d'
 
@@ -62,6 +65,7 @@ const {
 const lyricRefs = ref<InstanceType<typeof LyricLine>[]>([])
 const playing = ref(false)
 const lyrics = ref<lyricLine[]>([])
+const isSubtitle = computed(() => !!lyrics.value[0]?.timedSubtitle)
 const currentIndex = ref(-1)
 const seek = ref(0)
 const lyricOffset = ref(0)
@@ -134,6 +138,7 @@ const currentGroupIndex = computed(() => {
 })
 
 const lyricToShow = computed(() => {
+  if (isSubtitle.value) return []
   if (!isMini.value) return lyrics.value
   const groups = groupLyric.value
   const currentGroup = groups[currentGroupIndex.value]
@@ -197,13 +202,15 @@ const scheduleAnimation = async (type: 'all' | 'translation' = 'all') => {
     if (!instance) return
 
     await instance.createAnimations(type)
+    if (isSubtitle.value || instance !== lyricRefs.value[highlightIdx.value]) return
 
     const currentTime = (seek.value + lyricOffset.value) * 1000
     instance.updateCurrentTime(currentTime)
     let op: 'play' | 'pause' | 'finish' | 'reset' = playing.value ? 'play' : 'pause'
 
     const lrc = lyricToShow.value[highlightIdx.value]
-    const end = lrc.lyric.info ? lrc.lyric.info.at(-1)!.end : lrc.end * 1000
+    if (!lrc) return
+    const end = lrc.lyric.info?.at(-1)?.end ?? lrc.end * 1000
 
     if (currentTime >= end) op = 'finish'
     instance.updatePlayStatus(op)
@@ -215,6 +222,7 @@ const scheduleAnimation = async (type: 'all' | 'translation' = 'all') => {
     if (!instance) continue
 
     await instance.createAnimations(type)
+    if (isSubtitle.value || instance !== lyricRefs.value[index]) return
 
     if (index === highlightIdx.value) {
       const currentTime = (seek.value + lyricOffset.value) * 1000
@@ -222,7 +230,8 @@ const scheduleAnimation = async (type: 'all' | 'translation' = 'all') => {
       let op: 'play' | 'pause' | 'finish' | 'reset' = playing.value ? 'play' : 'pause'
 
       const lrc = lyricToShow.value[index]
-      const end = lrc.lyric.info ? lrc.lyric.info.at(-1)!.end : lrc.end * 1000
+      if (!lrc) return
+      const end = lrc.lyric.info?.at(-1)?.end ?? lrc.end * 1000
 
       if (currentTime >= end) op = 'finish'
       instance.updatePlayStatus(op)
@@ -237,19 +246,22 @@ watch(lyricToShow, async () => {
 })
 
 watch(playing, (value) => {
+  if (isSubtitle.value) return
   const instance = lyricRefs.value[highlightIdx.value]
   if (!instance) return
   const currentTime = (seek.value + lyricOffset.value) * 1000
   let op: 'play' | 'pause' | 'finish' | 'reset' = value ? 'play' : 'pause'
 
   const lrc = lyricToShow.value[highlightIdx.value]
-  const end = lrc.lyric.info ? lrc.lyric.info.at(-1)!.end : lrc.end * 1000
+  if (!lrc) return
+  const end = lrc.lyric.info?.at(-1)?.end ?? lrc.end * 1000
 
   if (currentTime >= end) op = 'finish'
   instance.updatePlayStatus(op)
 })
 
 watch(isWordByWord, async () => {
+  if (isSubtitle.value) return
   const idx = currentIndex.value
   currentIndex.value = -1
   clearAnimations()
@@ -353,7 +365,7 @@ const handleOsdStatus = (event: any, data: Partial<statusMap>) => {
   }
 
   if (data.setSeek !== undefined) {
-    const _data = data.setSeek || seek.value
+    const _data = data.setSeek
     seek.value = 0
     nextTick(() => {
       seek.value = _data
@@ -370,26 +382,26 @@ const handleVisebilitiyChange = () => {
 }
 
 onMounted(async () => {
+  document.addEventListener('visibilitychange', handleVisebilitiyChange)
   const player = JSON.parse(localStorage.getItem('player') || '{}')
   const _lyrics = JSON.parse(localStorage.getItem('lyric') || '{}')
   playing.value = player?.playing || false
-  if (!_lyrics.lyrics) return
+  // 持久化的歌词索引未区分字幕空档，字幕应等待主窗口同步真实进度。
+  if (!_lyrics.lyrics || _lyrics.lyrics[0]?.timedSubtitle) return
   lyrics.value = _lyrics.lyrics
-  currentIndex.value = _lyrics.currentIndex || -1
+  currentIndex.value = _lyrics.currentIndex ?? -1
   if (!lyrics.value.length) {
     lyrics.value[0] = {
       start: 0,
       end: 0,
       lyric: {
-        text: `${(player.currentTrack?.artists || player.currentTrack?.ar)[0]?.name} - ${player.currentTrack?.name}`
+        text: `${(player.currentTrack?.artists || player.currentTrack?.ar)?.[0]?.name} - ${player.currentTrack?.name}`
       }
     }
   }
   lyricOffset.value = _lyrics.offset || 0
 
   scheduleAnimation()
-
-  document.addEventListener('visibilitychange', handleVisebilitiyChange)
 
   if (isMini.value) return
   await nextTick()

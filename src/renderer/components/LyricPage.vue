@@ -185,7 +185,8 @@ watch(playing, (value) => {
   let op: 'play' | 'pause' | 'finish' | 'reset' = value ? 'play' : 'pause'
 
   const lrc = lyrics.value[highlight.value]
-  const end = lrc.lyric.info ? lrc.lyric.info.at(-1)!.end : lrc.end * 1000
+  if (!lrc) return
+  const end = lrc.lyric.info?.at(-1)?.end ?? lrc.end * 1000
 
   if (currentTime >= end) op = 'finish'
   instance.updatePlayStatus(op)

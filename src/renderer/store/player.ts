@@ -11,6 +11,7 @@ import { preloadImage } from '../utils/preloadImage'
 import shuffleFn from 'lodash/shuffle'
 import cloneDeep from 'lodash/cloneDeep'
 
+import type { PluginAPI } from '@/types/plugin'
 import { LyricLine, PluginId, Track } from '@/types/plugin'
 import { RepeatMode, PlaylistSourceInfo } from '@/types/music'
 
@@ -216,10 +217,13 @@ export const usePlayerStore = defineStore(
       set: (value) => {
         lyricStore.lyrics = value
           .filter((item) => !!item.lyric.text)
-          .map((item) => ({
-            ...item,
-            lyric: { ...item.lyric, text: item.lyric.text.replace(/\s{2,}/g, ' ') }
-          }))
+          .map((item) => {
+            if (item.timedSubtitle) return item
+            return {
+              ...item,
+              lyric: { ...item.lyric, text: item.lyric.text.replace(/\s{2,}/g, ' ') }
+            }
+          })
       }
     })
     const currentIndex = computed(() => lyricStore.currentIndex)
@@ -776,57 +780,107 @@ export const usePlayerStore = defineStore(
     // 如有需要可取 lyricStore 直接访问。
     // ─────────────────────────────────────────────
 
+    /** trackMatch 的返回（null = 跑过但没有可用结果，避免重复请求） */
+    type TrackMatchResult = { picUrl?: string } | null
+
+    type TrackPrefetch = {
+      /** 封面最终展示地址（resizePicUrl 的结果，须与 <img :src> 完全一致才能命中浏览器缓存） */
+      coverUrl?: string
+      /** resizePicUrl 所依据的 picUrl：跨插件匹配改写 picUrl 后需要重算 */
+      picUrl?: string
+      /** 封面是否已下载 + 解码完成 */
+      coverReady?: boolean
+      /** 歌词；undefined 表示还没有结果（预取中或预取失败） */
+      lyrics?: LyricLine[]
+      subtitles?: { name: string; lines: LyricLine[] }[]
+      selected?: string
+      lyricPromise?: Promise<LyricLine[] | undefined>
+      coverPromise?: Promise<string | undefined>
+      /**
+       * 跨插件匹配结果。同一首歌只跑一次 matchTrack，且结果要能应用到**每一个**
+       * 调用方的 track 对象上：预取用的对象和真正播放的对象可能不是同一个实例。
+       */
+      matchResult?: TrackMatchResult
+      matchPromise?: Promise<TrackMatchResult>
+    }
+
+    // 外置 LRC 和内嵌歌词共用已有的占位行过滤；字幕保留精确的结束时间。
+    const cleanLyrics = (track: Track, lines: LyricLine[]) => {
+      if (lines[0]?.timedSubtitle) return lines
+      const trackDuration = ~~((track.duration || 1000) / 1000)
+      const rawData = lines
+        .filter((l) => !/^作(词|曲)\s*(:|：)\s*无$/.exec(l.lyric.text))
+        .map((line) => {
+          if (line.end === 0 && line.start > line.end) {
+            line.end = Math.min(trackDuration, line.start + 10)
+          }
+          return line
+        })
+      const includeAM =
+        rawData.length <= 10 &&
+        rawData.some((l) => ['纯音乐，请欣赏', '暂无歌词'].includes(l.lyric.text))
+      const reg = /^作(词|曲)\s*(:|：)\s*/
+      // 与 replaceCurrentTrack / prefetch 里的 artists 处理保持一致：
+      // artists 缺失时不能让整个歌词流程抛错（否则每次切歌都会白发一次请求）。
+      const author = track.artists?.[0]?.name
+      const data = rawData.filter((l) => {
+        const regExpArr = l.lyric.text.match(reg)
+        return !regExpArr || l.lyric.text.replace(regExpArr[0], '') !== author
+      })
+      return data.length === 1 && includeAM ? [] : data
+    }
+
     /**
      * 加载指定歌曲的歌词并做过滤处理。
      * 返回 undefined 表示请求失败（调用方会重试一次），[] 表示确实没有歌词（不重试）。
      * 注意：内部不能依赖 currentTrack / duration，预取下一首时传入的是下一首的 track。
      */
-    const buildLyric = async (track: Track): Promise<LyricLine[] | undefined> => {
+    const buildLyric = async (
+      track: Track,
+      entry: TrackPrefetch
+    ): Promise<LyricLine[] | undefined> => {
       try {
         const res = (await window.mainApi?.invoke('plugin-lyric', {
           pluginId: track.pluginId,
           sourceContext: {
             rawCtx: JSON.parse(JSON.stringify(track.sourceContext || {}))
           }
-        })) as { code: number; data: LyricLine[] } | undefined
+        })) as PluginAPI['getLyric']['result'] | undefined
 
         // 主进程用非 200 表达「候选插件全部失败」，必须和「确实没有歌词」
         // （200 + 空 data）区分开，否则一次超时会被缓存成「这首歌没有歌词」。
         if (!res) return undefined
         if (res.code !== 200) return undefined
         if (!res.data?.length) return []
-
-        const trackDuration = ~~((track.duration || 1000) / 1000)
-        const rawData = res.data
-          .filter((l) => !/^作(词|曲)\s*(:|：)\s*无$/.exec(l.lyric.text))
-          .map((line) => {
-            if (line.end === 0 && line.start > line.end) {
-              line.end = Math.min(trackDuration, line.start + 10)
-            }
-            return line
-          })
-        const includeAM =
-          rawData.length <= 10 &&
-          rawData.some((l) => ['纯音乐，请欣赏', '暂无歌词'].includes(l.lyric.text))
-        const reg = /^作(词|曲)\s*(:|：)\s*/
-        // 与 replaceCurrentTrack / prefetch 里的 artists 处理保持一致：
-        // artists 缺失时不能让整个歌词流程抛错（否则每次切歌都会白发一次请求）。
-        const author = track.artists?.[0]?.name
-        const data = rawData.filter((l) => {
-          const regExpArr = l.lyric.text.match(reg)
-          return !regExpArr || l.lyric.text.replace(regExpArr[0], '') !== author
-        })
-        return data.length === 1 && includeAM ? [] : data
+        if (!res.subtitleName) return cleanLyrics(track, res.data)
+        entry.subtitles = [{ name: res.subtitleName, lines: res.data }, ...(res.alternatives || [])]
+          .map(({ name, lines }) => ({ name, lines: cleanLyrics(track, lines) }))
+          .filter(({ lines }) => lines.length > 0)
+        return entry.subtitles[0]?.lines ?? []
       } catch {
         return undefined
       }
     }
 
     /** 应用歌词到播放器状态（lyrics 的 setter 会继续做空文本过滤与空格压缩） */
-    const applyLyric = (data: LyricLine[]) => {
+    const subtitleNames = ref<string[]>([])
+    const selectedSubtitle = ref(0)
+    const applyLyric = (entry: TrackPrefetch) => {
+      subtitleNames.value = entry.subtitles?.map((item) => item.name) ?? []
+      selectedSubtitle.value = Math.max(0, subtitleNames.value.indexOf(entry.selected ?? ''))
       isEnd.value = false
       lyricStore.isEnd = false
-      lyrics.value = data
+      lyrics.value = entry.subtitles?.[selectedSubtitle.value]?.lines ?? entry.lyrics ?? []
+    }
+
+    // 不重新读盘、不重启播放；选择随这首歌的预取条目一起淘汰。
+    const selectSubtitle = (index: number) => {
+      if (!currentTrack.value) return
+      const entry = getPrefetchEntry(currentTrack.value)
+      const chosen = entry.subtitles?.[index]
+      if (!chosen) return
+      entry.selected = chosen.name
+      applyLyric(entry)
     }
 
     // ─────────────────────────────────────────────
@@ -840,28 +894,6 @@ export const usePlayerStore = defineStore(
     // 换成按歌曲索引之后，切歌那一刻只要这首歌曾经被预取过，
     // 歌词与封面就能同步上屏，不再等任何网络请求。
     // ─────────────────────────────────────────────
-
-    /** trackMatch 的返回（null = 跑过但没有可用结果，避免重复请求） */
-    type TrackMatchResult = { picUrl?: string } | null
-
-    type TrackPrefetch = {
-      /** 封面最终展示地址（resizePicUrl 的结果，须与 <img :src> 完全一致才能命中浏览器缓存） */
-      coverUrl?: string
-      /** resizePicUrl 所依据的 picUrl：跨插件匹配改写 picUrl 后需要重算 */
-      picUrl?: string
-      /** 封面是否已下载 + 解码完成 */
-      coverReady?: boolean
-      /** 歌词；undefined 表示还没有结果（预取中或预取失败） */
-      lyrics?: LyricLine[]
-      lyricPromise?: Promise<LyricLine[] | undefined>
-      coverPromise?: Promise<string | undefined>
-      /**
-       * 跨插件匹配结果。同一首歌只跑一次 matchTrack，且结果要能应用到**每一个**
-       * 调用方的 track 对象上：预取用的对象和真正播放的对象可能不是同一个实例。
-       */
-      matchResult?: TrackMatchResult
-      matchPromise?: Promise<TrackMatchResult>
-    }
 
     const PREFETCH_LIMIT = 8
     const prefetchCache = new Map<string, TrackPrefetch>()
@@ -946,7 +978,7 @@ export const usePlayerStore = defineStore(
       if (entry.lyrics) return Promise.resolve(entry.lyrics)
       if (entry.lyricPromise) return entry.lyricPromise
 
-      const task = buildLyric(track).then((data) => {
+      const task = buildLyric(track, entry).then((data) => {
         // 失败时保留 undefined，切歌时会再试一次
         if (data) entry.lyrics = data
         if (entry.lyricPromise === task) entry.lyricPromise = undefined
@@ -1008,9 +1040,34 @@ export const usePlayerStore = defineStore(
      */
     let switchSeq = 0
 
+    // 扫描可能新增、删除或重新排列字幕。替换条目使旧请求失效，按文件名保留手选。
+    watch(
+      () => pluginStore.scanning,
+      async (scanning) => {
+        if (scanning) return
+        for (const [key, cached] of prefetchCache) {
+          if (key.startsWith('local::')) prefetchCache.set(key, { selected: cached.selected })
+        }
+        const track = currentTrack.value
+        if (track?.type !== 'local') return
+        const entry = getPrefetchEntry(track)
+        const seq = switchSeq
+        subtitleNames.value = []
+        const data = await ensureLyrics(track, entry)
+        if (seq === switchSeq && prefetchCache.get(getTrackCacheKey(track)) === entry && data) {
+          applyLyric(entry)
+        }
+      }
+    )
+
     watch(currentTrack, async (value) => {
-      if (!value) return
       const seq = ++switchSeq
+      subtitleNames.value = []
+      selectedSubtitle.value = 0
+      if (!value) {
+        lyrics.value = []
+        return
+      }
 
       chorus.value = 0
       const nextPos = playing.value ? 0 : progress.value
@@ -1061,14 +1118,16 @@ export const usePlayerStore = defineStore(
 
       // ② 歌词：命中预取就同步应用；否则复用飞行中的请求，没有就现取
       if (entry.lyrics) {
-        applyLyric(entry.lyrics)
+        applyLyric(entry)
       } else {
+        // 新字幕仍在读取时不要继续显示上一首的内容。
+        lyrics.value = []
         ensureLyrics(value, entry)
           // 请求失败（undefined）时重试一次，仍失败才当作无歌词
           .then((data) => data || ensureLyrics(value, entry))
-          .then((data) => {
-            if (seq !== switchSeq) return
-            applyLyric(data ?? [])
+          .then(() => {
+            if (seq !== switchSeq || prefetchCache.get(getTrackCacheKey(value)) !== entry) return
+            applyLyric(entry)
             logSwitch('lyric')
           })
           .catch(() => {})
@@ -1124,7 +1183,8 @@ export const usePlayerStore = defineStore(
         lyricStore.updateIndex()
         playDiscordPresence(currentTrack.value!, engineStore.getCurrentTime())
       } else {
-        lyricStore.clearTimer()
+        if (lyrics.value[0]?.timedSubtitle) lyricStore.updateIndex()
+        else lyricStore.clearTimer()
         pauseDiscordPresence(currentTrack.value!)
       }
     })
@@ -1376,6 +1436,10 @@ export const usePlayerStore = defineStore(
       resetPlayer,
       toggleMute,
 
+      subtitleNames,
+      selectedSubtitle,
+      selectSubtitle,
+
       // ── 来自 lyric ──
       lyrics,
       currentIndex,
@@ -1396,7 +1460,7 @@ export const usePlayerStore = defineStore(
   },
   {
     persist: {
-      omit: ['pic', 'title', 'fmTracks']
+      omit: ['pic', 'title', 'fmTracks', 'subtitleNames', 'selectedSubtitle']
     }
   }
 )

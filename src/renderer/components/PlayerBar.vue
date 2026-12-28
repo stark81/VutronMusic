@@ -85,6 +85,26 @@
         <div class="blank"></div>
       </div>
       <div class="right">
+        <label
+          v-if="subtitleNames.length"
+          class="subtitle-source"
+          :title="$t('player.subtitleSource') + ' · ' + subtitleNames[selectedSubtitle]"
+          @click.stop
+        >
+          {{ subtitleNames[selectedSubtitle]?.split('.').pop()?.toUpperCase() }}
+          <span v-if="subtitleNames.length > 1">⌄</span>
+          <select
+            v-if="subtitleNames.length > 1"
+            :aria-label="$t('player.subtitleSource')"
+            :value="selectedSubtitle"
+            @change="playerStore.selectSubtitle(Number(($event.target as HTMLSelectElement).value))"
+            @keydown.stop
+          >
+            <option v-for="(name, idx) in subtitleNames" :key="name" :value="idx">
+              {{ name }}
+            </option>
+          </select>
+        </label>
         <button-icon
           :title="$t('player.nextUp')"
           :class="{
@@ -196,6 +216,8 @@ const {
   pic,
   volume,
   isLiked,
+  subtitleNames,
+  selectedSubtitle,
   lyrics,
   chorus,
   source: rawSource,
@@ -459,6 +481,32 @@ watch(showLyrics, (value) => {
     display: flex;
     align-items: center;
     justify-content: flex-end;
+
+    .subtitle-source {
+      display: inline-flex;
+      align-items: center;
+      position: relative;
+      gap: 3px;
+      padding: 4px 7px;
+      margin-right: 6px;
+      border-radius: 6px;
+      background: var(--color-secondary-bg);
+      color: var(--color-text);
+      font-size: 11px;
+      font-weight: 600;
+      &:focus-within,
+      &:has(select):hover {
+        color: var(--color-primary);
+        outline: 1px solid currentColor;
+      }
+      select {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
+    }
 
     .volume {
       position: relative;

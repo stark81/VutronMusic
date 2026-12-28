@@ -225,6 +225,7 @@
     "download": "Download",
     "addToPlaylist": "Add to Playlist",
     "noAllowCauseLocal": "Local track; operation not allowed",
+    "subtitleSource": "Subtitle source",
     "osdLyrics": "Show Desktop Lyrics",
     "nextUp": "Up Next",
     "repeat": "Repeat",

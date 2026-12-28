@@ -517,7 +517,7 @@ const initFromRoute = async () => {
   nextTick(updateIndicatorPosition)
 
   const currentService = services.value.find((s) => s.code === service)
-  if (currentService?.status === 'login') {
+  if (currentService?.status === 'login' && type !== 'LocalDir') {
     router.replace({ name: routeNameMap[currentService.type] })
     return
   }

@@ -132,6 +132,7 @@ export interface lyrics {
 }
 
 export type lyricLine = {
+  timedSubtitle?: boolean
   start: number
   end: number
   lyric: { text: string; info?: word[] }

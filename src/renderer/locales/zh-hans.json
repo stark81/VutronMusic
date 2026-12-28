@@ -229,6 +229,7 @@
     "download": "下载",
     "addToPlaylist": "添加到歌单",
     "noAllowCauseLocal": "本地歌曲，无法操作",
+    "subtitleSource": "字幕来源",
     "osdLyrics": "显示桌面歌词",
     "nextUp": "播放列表",
     "repeat": "循环播放",

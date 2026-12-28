@@ -665,18 +665,35 @@ class BackGround {
         option.y = y
       }
     }
-    this.lyricWin = new BrowserWindow(option)
+    const win = new BrowserWindow(option)
+    this.lyricWin = win
     // 安全边界：锁定导航 + 登记可信 IPC 调用方（仅限 OSD 专用通道）
-    hardenWindow(this.lyricWin, 'osd')
-    await this.lyricWin.loadURL(Constants.APP_OSD_URL)
+    hardenWindow(win, 'osd')
+    this.handleOSDWindowEvents(win)
+    try {
+      await win.loadURL(Constants.APP_OSD_URL)
+    } catch (error) {
+      // 快速关窗或切换模式会中止旧窗口的导航。
+      if (this.activeOSDWindow === win) {
+        log.error('[OSD] 加载桌面歌词失败', error)
+        this.hideOSDWindow()
+      }
+    }
+  }
+
+  private get activeOSDWindow() {
+    const win = this.lyricWin
+    return win && !win.isDestroyed() && !win.webContents.isDestroyed() ? win : null
   }
 
   toggleMouseIgnore(overrideLock?: boolean) {
+    const win = this.activeOSDWindow
+    if (!win) return
     const realLock = (store.get('osdWin.isLock') as boolean) || false
     const applyLock = overrideLock !== undefined ? overrideLock : realLock
 
-    this.lyricWin?.setIgnoreMouseEvents(applyLock, { forward: !Constants.IS_LINUX })
-    this.lyricWin?.setVisibleOnAllWorkspaces(applyLock)
+    win.setIgnoreMouseEvents(applyLock, { forward: !Constants.IS_LINUX })
+    win.setVisibleOnAllWorkspaces(applyLock)
 
     this.startLockMouseWatcher()
   }
@@ -684,15 +701,16 @@ class BackGround {
   startLockMouseWatcher() {
     this.stopLockMouseWatcher()
     this.lockMouseCheckInterval = setInterval(() => {
-      if (!this.lyricWin) return
-      const bounds = this.lyricWin.getBounds()
+      const win = this.activeOSDWindow
+      if (!win) return this.stopLockMouseWatcher()
+      const bounds = win.getBounds()
       const p = screen.getCursorScreenPoint()
       const inside =
         p.x >= bounds.x &&
         p.x <= bounds.x + bounds.width &&
         p.y >= bounds.y &&
         p.y <= bounds.y + bounds.height
-      this.lyricWin.webContents.send('osd-lock-mouse-state', { inside, x: p.x, y: p.y })
+      win.webContents.send('osd-lock-mouse-state', { inside, x: p.x, y: p.y })
     }, 50)
   }
 
@@ -714,13 +732,14 @@ class BackGround {
   }
 
   getOsdBounds() {
-    return this.lyricWin?.getBounds() || null
+    return this.activeOSDWindow?.getBounds() || null
   }
 
   setOsdBounds(bounds: { x?: number; y?: number; width?: number; height?: number }) {
-    if (!this.lyricWin) return
-    const current = this.lyricWin.getBounds()
-    this.lyricWin.setBounds({
+    const win = this.activeOSDWindow
+    if (!win) return
+    const current = win.getBounds()
+    win.setBounds({
       x: bounds.x !== undefined ? bounds.x : current.x,
       y: bounds.y !== undefined ? bounds.y : current.y,
       width: bounds.width !== undefined ? bounds.width : current.width,
@@ -729,11 +748,11 @@ class BackGround {
   }
 
   updateOSDPlayingState(playing: boolean) {
-    this.lyricWin?.webContents.send('update-osd-playing-status', playing)
+    this.sendToOSD('update-osd-playing-status', playing)
   }
 
   sendToOSD(channel: string, data: any) {
-    this.lyricWin?.webContents?.send(channel, data)
+    this.activeOSDWindow?.webContents.send(channel, data)
   }
 
   switchOSDWindow(showMode: string) {
@@ -742,35 +761,46 @@ class BackGround {
   }
 
   updateLyricInfo(data: any) {
-    this.lyricWin?.webContents.send('updateLyricInfo', data)
+    this.sendToOSD('updateLyricInfo', data)
   }
 
-  handleOSDWindowEvents() {
-    this.lyricWin!.once('ready-to-show', () => {
-      this.lyricWin!.showInactive()
+  handleOSDWindowEvents(win: BrowserWindow) {
+    let moveTimeout: ReturnType<typeof setTimeout>
+    let focusTimeout: ReturnType<typeof setTimeout>
+    win.once('closed', () => {
+      clearTimeout(moveTimeout)
+      clearTimeout(focusTimeout)
+      // 切换模式时旧窗口可能晚于新窗口创建才关闭。
+      if (this.lyricWin !== win) return
+      this.stopLockMouseWatcher()
+      this.lyricWin = null
     })
-    this.lyricWin!.webContents.on('did-finish-load', () => {
+    win.once('ready-to-show', () => {
+      if (this.activeOSDWindow === win) win.showInactive()
+    })
+    win.webContents.on('did-finish-load', () => {
+      if (this.activeOSDWindow !== win) return
       this.toggleMouseIgnore()
-      setTimeout(() => {
-        this.lyricWin!.setFocusable(false)
-        this.lyricWin!.setAlwaysOnTop(true)
+      clearTimeout(focusTimeout)
+      focusTimeout = setTimeout(() => {
+        if (this.activeOSDWindow !== win) return
+        win.setFocusable(false)
+        win.setAlwaysOnTop(true)
       }, 100)
     })
 
-    this.lyricWin!.on('resize', () => {
-      const data = this.lyricWin!.getBounds()
+    win.on('resize', () => {
+      if (this.activeOSDWindow !== win) return
+      const data = win.getBounds()
       store.set(this.osdMode === 'small' ? 'osdWin.width' : 'osdWin.width2', data.width)
       store.set(this.osdMode === 'small' ? 'osdWin.height' : 'osdWin.height2', data.height)
     })
 
-    let moveTimeout: ReturnType<typeof setTimeout>
-    this.lyricWin!.on('move', () => {
-      if (moveTimeout) {
-        clearTimeout(moveTimeout)
-      }
+    win.on('move', () => {
+      clearTimeout(moveTimeout)
       moveTimeout = setTimeout(() => {
-        if (!this.lyricWin) return
-        const data = this.lyricWin.getBounds()
+        if (this.activeOSDWindow !== win) return
+        const data = win.getBounds()
         store.set(this.osdMode === 'small' ? 'osdWin.x' : 'osdWin.x2', data.x)
         store.set(this.osdMode === 'small' ? 'osdWin.y' : 'osdWin.y2', data.y)
       }, 500)
@@ -778,18 +808,16 @@ class BackGround {
   }
 
   hideOSDWindow() {
-    if (this.lyricWin) {
-      this.stopLockMouseWatcher()
-      this.lyricWin.close()
-      this.lyricWin = null
-    }
+    const win = this.lyricWin
+    this.lyricWin = null
+    this.stopLockMouseWatcher()
+    if (win && !win.isDestroyed()) win.close()
   }
 
   showOSDWindow(type = 'small') {
     const osdLyric = (store.get('osdWin.show') as boolean) || false
-    if (!this.lyricWin && osdLyric) {
+    if (!this.activeOSDWindow && osdLyric) {
       this.createOSDWindow(type)
-      this.handleOSDWindowEvents()
     }
   }
 
@@ -905,6 +933,7 @@ class BackGround {
 
     app.on('before-quit', () => {
       this.willQuitApp = true
+      this.stopLockMouseWatcher()
       this.tray?.destroyTray()
       this.touchBar?.destroy()
     })
