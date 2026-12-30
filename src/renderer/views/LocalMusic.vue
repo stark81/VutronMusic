@@ -462,7 +462,8 @@ const formatedMemory = computed(() => {
     }
   }
   let i = 0
-  while (memory >= 1024 && i < units.length - 1) {
+  // Pick the unit after rounding, so 1048571 bytes reads "1.00 MB" and not "1024.00 KB"
+  while (Number(memory.toFixed(2)) >= 1024 && i < units.length - 1) {
     memory /= 1024
     i++
   }
