@@ -1,5 +1,6 @@
 #import "touchbar_view.h"
 #import <objc/message.h>
+#import <dlfcn.h>
 
 @interface TouchbarManager ()
 - (NSButton*)createNativeButtonWithType:(ButtonType)type index:(NSInteger)index;
@@ -12,7 +13,6 @@ static const CGFloat kButtonWidth = 44;
 static const CGFloat kLyricDefaultWidth = 600;
 static const CGFloat kLyricWithControlsWidth = 380;
 static const CGFloat kSideGap = 16; // 左右并排（主歌词 | 翻译）时的中间间隔
-static const CGFloat kIconSize = 20;
 
 // ================ 跨应用常驻（私有 API） ================
 // macOS 没有公开接口能让 NSTouchBar 在其他应用处于前台时继续显示。
@@ -22,6 +22,25 @@ static const CGFloat kIconSize = 20;
 // 运行时先探测 selector 是否存在，不存在时自动放弃常驻而不是崩溃。
 typedef void (*PresentSystemModalTouchBarFn)(Class, SEL, NSTouchBar*, NSInteger, id);
 typedef void (*DismissSystemModalTouchBarFn)(Class, SEL, NSTouchBar*);
+typedef void (*DFRSystemModalShowsCloseBoxFn)(BOOL);
+
+static void SetSystemModalShowsCloseBox(BOOL show) {
+  static DFRSystemModalShowsCloseBoxFn fn = NULL;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    fn = (DFRSystemModalShowsCloseBoxFn)dlsym(RTLD_DEFAULT, "DFRSystemModalShowsCloseBoxWhenFrontMost");
+    if (!fn) {
+      void* handle = dlopen(
+          "/System/Library/PrivateFrameworks/DFRFoundation.framework/DFRFoundation", RTLD_LAZY);
+      if (handle) {
+        fn = (DFRSystemModalShowsCloseBoxFn)dlsym(handle, "DFRSystemModalShowsCloseBoxWhenFrontMost");
+      }
+    }
+  });
+  if (fn) {
+    fn(show);
+  }
+}
 
 static SEL SystemModalPresentSelector(void) {
   Class touchBarClass = NSClassFromString(@"NSTouchBar");
@@ -45,7 +64,9 @@ static void PresentSystemModalBar(NSTouchBar* touchBar) {
   SEL sel = SystemModalPresentSelector();
   if (!touchBar || !sel) return;
   Class touchBarClass = NSClassFromString(@"NSTouchBar");
-  // placement = 0：只占用左侧应用区域，保留右侧系统控制条（亮度、音量、控制中心等不被抢占）
+  // 隐藏本应用前台时系统模态栏左侧默认注入的关闭 (✕) 按钮，
+  // 同时使用 placement = 0 保留右侧系统控制条（亮度、音量、控制中心等不被抢占）
+  SetSystemModalShowsCloseBox(NO);
   ((PresentSystemModalTouchBarFn)objc_msgSend)(touchBarClass, sel, touchBar, 0, nil);
 }
 
@@ -54,6 +75,7 @@ static void DismissSystemModalBar(NSTouchBar* touchBar) {
   if (!touchBar || !sel) return;
   Class touchBarClass = NSClassFromString(@"NSTouchBar");
   ((DismissSystemModalTouchBarFn)objc_msgSend)(touchBarClass, sel, touchBar);
+  SetSystemModalShowsCloseBox(YES);
 }
 
 // ================ 辅助函数 ================

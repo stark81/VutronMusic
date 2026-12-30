@@ -280,6 +280,7 @@ Napi::Value TouchBarItem::Destroy(const Napi::CallbackInfo& info) {
     buttonTsfn_ = nullptr;
   }
   if (manager_) {
+    [manager_ setPersistent:NO];
     NSWindow* window = [NSApp keyWindow];
     if (window) {
       window.touchBar = nil;

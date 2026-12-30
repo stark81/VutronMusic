@@ -430,8 +430,6 @@
     },
     "tray": {
       "showLyric": "Show Tray Lyrics",
-      "persistentTouchBar": "Persistent Lyrics (Across Apps)",
-      "persistentTouchBarDesc": "Keep Touch Bar lyrics and controls visible even when another app is active (occupies the entire Touch Bar)",
       "touchBarMode": {
         "text": "Touch Bar Mode",
         "desc": "Switch between controls + lyrics, lyrics only, or persistent cross-app lyrics (occupies the entire Touch Bar)",
