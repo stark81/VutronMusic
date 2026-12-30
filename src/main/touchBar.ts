@@ -53,6 +53,7 @@ class TouchBarImpl implements YPMTouchBar {
   private _nativeItem: ReturnType<NativeTouchBarAddon['createTouchBarItem']> | null = null
   private _installCalled = false
   private _lastLyric: lyricLine | null = null
+  private _lyricOffset = 0
 
   // Electron 回退路径
   private _touchBar: InstanceType<typeof TouchBar> | null = null
@@ -141,6 +142,7 @@ class TouchBarImpl implements YPMTouchBar {
 
   initTrayState(data: initMap): void {
     if (this._nativeItem) {
+      if (typeof data.lyricOffset === 'number') this._lyricOffset = data.lyricOffset
       this.updateLyricNative(data.lyric, data.seek)
       this._nativeItem.setPlaying(!!data.playing, data.seek || 0)
       this._nativeItem.setPlaybackRate(data.rate)
@@ -174,6 +176,10 @@ class TouchBarImpl implements YPMTouchBar {
       if (data.isFM !== undefined) {
         this._nativeItem.setFMMode(data.isFM)
       }
+      if (data.lyricOffset !== undefined) {
+        this._lyricOffset = data.lyricOffset[0] || 0
+        this.updateSeek(data.lyricOffset[1])
+      }
       if (data.lyric !== undefined) {
         // 合并同一批推送中的 seek / line / setSeek，避免重复调用 setLyric 导致闪烁
         const seek =
@@ -185,9 +191,6 @@ class TouchBarImpl implements YPMTouchBar {
         this.updateLyricNative(data.lyric, seek)
       } else if (data.setSeek !== undefined) {
         this.updateSeek(data.setSeek)
-      } else if (data.line !== undefined) {
-        // line: [lineIndex, seekTime]
-        this.updateSeek(data.line[1])
       }
       if (data.tWByW !== undefined) {
         this._nativeItem.setWordByWord(data.tWByW)
@@ -211,7 +214,12 @@ class TouchBarImpl implements YPMTouchBar {
     if (data.playedColorLight !== undefined) {
       this._nativeItem.setPlayedColorLight(data.playedColorLight)
     }
-    if (data.touchBarMode !== undefined && this._installCalled) {
+    if (
+      (data.touchBarMode === 'default' ||
+        data.touchBarMode === 'lyric' ||
+        data.touchBarMode === 'persistent') &&
+      this._installCalled
+    ) {
       this.applyTouchBarMode(data.touchBarMode)
     } else if (data.persistentTouchBar !== undefined && this._installCalled) {
       this._nativeItem.setPersistent(!!data.persistentTouchBar)
@@ -268,7 +276,7 @@ class TouchBarImpl implements YPMTouchBar {
     this._lastLyric = _data
     let offset = 0
     if (seekOverride !== undefined) {
-      offset = Math.max(0, seekOverride * 1000 - _data.start * 1000 + 50)
+      offset = Math.max(0, (seekOverride + this._lyricOffset - _data.start) * 1000 + 50)
     }
     const trans = this.getTranslation(_data)
     this._nativeItem.setLyric(
@@ -286,7 +294,7 @@ class TouchBarImpl implements YPMTouchBar {
 
   private updateSeek(seek: number): void {
     if (!this._nativeItem || !this._lastLyric) return
-    const offset = Math.max(0, seek * 1000 - this._lastLyric.start * 1000 + 50)
+    const offset = Math.max(0, (seek + this._lyricOffset - this._lastLyric.start) * 1000 + 50)
     const trans = this.getTranslation(this._lastLyric)
     this._nativeItem.setLyric(
       this._lastLyric.lyric?.text || '',

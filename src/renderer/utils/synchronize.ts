@@ -125,16 +125,16 @@ watch(
   }
 )
 
-// 歌词偏移变化需要同时通知：macOS/Linux 的状态栏歌词（shouldSend）与桌面歌词窗口（show）
+// 歌词偏移变化需要同时通知：macOS（状态栏 + Touch Bar）、Linux 状态栏歌词（shouldSend）与桌面歌词窗口（show）
 watch(lyricOffset, (value) => {
-  if (!shouldSend.value && !show.value) return
+  if (!shouldSend.value && !show.value && !window.env?.isMac) return
   window.mainApi?.send('synchronize-player-info', {
     lyricOffset: [value, getCurrentTime()]
   })
 })
 
 watch(playbackRate, (value) => {
-  if (shouldSend.value || show.value) {
+  if (shouldSend.value || show.value || window.env?.isMac) {
     window.mainApi?.send('synchronize-player-info', {
       rate: value,
       seek: getCurrentTime() ?? 0
@@ -177,7 +177,7 @@ watch(
 watch(
   isPersonalFM,
   (value) => {
-    if (!shouldSend.value) return
+    if (!shouldSend.value && !window.env?.isMac) return
     window.mainApi?.send('synchronize-player-info', { isFM: value })
   },
   { immediate: true }
@@ -221,10 +221,12 @@ watch(
 )
 
 watch(setSeek, (value) => {
-  if (!value || !show.value || !supportsMediaSession) return
-  window.mainApi?.send('synchronize-player-info', {
-    setSeek: getCurrentTime()
-  })
+  if (!value) return
+  if (show.value || shouldSend.value || window.env?.isMac) {
+    window.mainApi?.send('synchronize-player-info', {
+      setSeek: getCurrentTime()
+    })
+  }
 
   if (supportsMediaSession) {
     navigator.mediaSession.setPositionState({

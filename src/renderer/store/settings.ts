@@ -257,13 +257,6 @@ export const useSettingsStore = defineStore(
       }
     )
 
-    watch(
-      () => tray.persistentTouchBar,
-      (value) => {
-        window.mainApi?.send('setStoreSettings', { persistentTouchBar: value })
-      }
-    )
-
     watch(enableGlobalShortcut, (value) => {
       window.mainApi?.send('setStoreSettings', { enableGlobalShortcut: value })
     })

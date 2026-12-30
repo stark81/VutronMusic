@@ -34,7 +34,7 @@ export const useLyricStore = defineStore(
       return (
         stateStore.showLyrics ||
         osdLyricStore.show ||
-        (window.env?.isMac && settingsStore.tray.showLyric) ||
+        window.env?.isMac ||
         (window.env?.isLinux && settingsStore.tray.enableExtension)
       )
     })
